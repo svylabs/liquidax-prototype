@@ -1,0 +1,46 @@
+export const IERC20_ABI = [
+  "function balanceOf(address) view returns (uint256)",
+  "function allowance(address,address) view returns (uint256)",
+  "function approve(address,uint256) returns (bool)",
+  "function transfer(address,uint256) returns (bool)",
+  "function decimals() view returns (uint8)",
+];
+
+export const IWETH_ABI = [
+  ...IERC20_ABI,
+  "function deposit() payable",
+  "function withdraw(uint256)",
+];
+
+// Aave v3 Pool (minimal)
+export const IAAVE_POOL_ABI = [
+  "function supply(address asset,uint256 amount,address onBehalfOf,uint16 referralCode)",
+  "function borrow(address asset,uint256 amount,uint256 interestRateMode,uint16 referralCode,address onBehalfOf)",
+  "function repay(address asset,uint256 amount,uint256 interestRateMode,address onBehalfOf) returns (uint256)",
+  "function getUserAccountData(address user) view returns (uint256 totalCollateralBase,uint256 totalDebtBase,uint256 availableBorrowsBase,uint256 currentLiquidationThreshold,uint256 ltv,uint256 healthFactor)",
+];
+
+// Maker: ProxyRegistry + DSProxy + ProxyActions (minimal, common signatures)
+export const IPROXY_REGISTRY_ABI = [
+  "function proxies(address) view returns (address)",
+  "function build() returns (address)",
+];
+
+export const IDS_PROXY_ABI = [
+  "function execute(address _target, bytes _data) payable returns (bytes32)",
+];
+
+// Maker “Proxy Actions” commonly used with DSProxy
+// NOTE: Maker has multiple ProxyActions flavors; if a signature mismatch occurs, adjust these.
+export const IPROXY_ACTIONS_ABI = [
+  // open a vault, lock ETH, draw DAI to the proxy owner
+  "function openLockETHAndDraw(address manager,address jug,address ethJoin,address daiJoin,bytes32 ilk,uint256 wadD) payable returns (uint256 cdp)",
+  // wipe DAI and free ETH (optional helper for cleanup)
+  "function wipeAllAndFreeETH(address manager,address ethJoin,address daiJoin,uint256 cdp,uint256 wadC) payable",
+];
+
+export const ICDP_MANAGER_ABI = [
+  "function ilks(uint256) view returns (bytes32)",
+  "function urns(uint256) view returns (address)",
+  "function owns(uint256) view returns (address)",
+];
