@@ -33,11 +33,13 @@ export const IDS_PROXY_ABI = [
 // Maker “Proxy Actions” commonly used with DSProxy
 // NOTE: Maker has multiple ProxyActions flavors; if a signature mismatch occurs, adjust these.
 export const IPROXY_ACTIONS_ABI = [
-  // open a vault, lock ETH, draw DAI to the proxy owner
+  "function open(address manager, bytes32 ilk, address usr) returns (uint256 cdp)",
+  "function lockETHAndDraw(address manager,address jug,address ethJoin,address daiJoin,uint256 cdp,uint256 wadD) payable",
   "function openLockETHAndDraw(address manager,address jug,address ethJoin,address daiJoin,bytes32 ilk,uint256 wadD) payable returns (uint256 cdp)",
   // wipe DAI and free ETH (optional helper for cleanup)
   "function wipeAllAndFreeETH(address manager,address ethJoin,address daiJoin,uint256 cdp,uint256 wadC) payable",
 ];
+
 
 export const ICDP_MANAGER_ABI = [
   "function ilks(uint256) view returns (bytes32)",

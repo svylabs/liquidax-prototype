@@ -24,49 +24,108 @@ describe("Maker borrow (draw DAI) on mainnet fork", function () {
     await resetFork();
   });
 
-  it("builds DSProxy -> openLockETHAndDraw -> receives DAI", async () => {
-    const [user] = await ethers.getSigners();
-    const userAddr = await user.getAddress();
-    await setBalance(userAddr, "50");
+  it("builds DSProxy -> open -> lockETHAndDraw -> receives DAI", async () => {
+  const [user] = await ethers.getSigners();
+  const userAddr = await user.getAddress();
+  await setBalance(userAddr, "50");
 
-    const dai = await ethers.getContractAt(IERC20_ABI, DAI, user);
+  const dai = await ethers.getContractAt(IERC20_ABI, DAI, user);
 
-    // 1) Get/build DSProxy for the user
-    const registry = await ethers.getContractAt(IPROXY_REGISTRY_ABI, PROXY_REGISTRY, user);
-    let proxyAddr = await registry.proxies(userAddr);
-    if (proxyAddr === ethers.ZeroAddress) {
-      const tx = await registry.build();
-      await tx.wait();
-      proxyAddr = await registry.proxies(userAddr);
-    }
-    expect(proxyAddr).to.not.equal(ethers.ZeroAddress);
+  // 1) Get/build DSProxy
+  const registry = await ethers.getContractAt(
+    IPROXY_REGISTRY_ABI,
+    PROXY_REGISTRY,
+    user
+  );
 
-    const proxy = await ethers.getContractAt(IDS_PROXY_ABI, proxyAddr, user);
+  let proxyAddr = await registry.proxies(userAddr);
+  if (proxyAddr === ethers.ZeroAddress) {
+    await (await registry.build()).wait();
+    proxyAddr = await registry.proxies(userAddr);
+  }
 
-    // 2) Encode call to ProxyActions.openLockETHAndDraw(...)
-    // Draw 2,000 DAI
-    const drawDai = ethers.parseEther("2000");
+  const proxy = await ethers.getContractAt(
+    IDS_PROXY_ABI,
+    proxyAddr,
+    user
+  );
 
-    const proxyActions = await ethers.getContractAt(IPROXY_ACTIONS_ABI, PROXY_ACTIONS, user);
-    const calldata = proxyActions.interface.encodeFunctionData("openLockETHAndDraw", [
+  const proxyActions = await ethers.getContractAt(
+    IPROXY_ACTIONS_ABI,
+    PROXY_ACTIONS,
+    user
+  );
+
+  // ------------------------------------------------------------------
+  // 2) OPEN VAULT (this returns cdpId, but DSProxy hides return values)
+  // ------------------------------------------------------------------
+
+  const openCalldata =
+    proxyActions.interface.encodeFunctionData("open", [
+      CDP_MANAGER,
+      ILK_ETH_A,
+      proxyAddr, // IMPORTANT: usr MUST be the proxy itself
+    ]);
+
+  // Use staticCall to read the return value
+  const cdpBytes32 = await proxy.execute.staticCall(
+    PROXY_ACTIONS,
+    openCalldata,
+    { gasLimit: 8_000_000 }
+  );
+
+  const cdpId = BigInt(cdpBytes32);
+  expect(cdpId).to.be.gt(0n);
+
+  for (const [name, addr] of Object.entries({
+        PROXY_ACTIONS,
+        PROXY_REGISTRY,
+        CDP_MANAGER,
+        MCD_JUG,
+        MCD_JOIN_ETH_A,
+        MCD_JOIN_DAI,
+        })) {
+        const code = await ethers.provider.getCode(addr);
+        if (code === "0x") throw new Error(`${name} has no code at this fork block: ${addr}`);
+        }
+
+  // Actually execute the transaction
+  await (
+    await proxy.execute(PROXY_ACTIONS, openCalldata, {
+      gasLimit: 8_000_000,
+    })
+  ).wait();
+
+  // ------------------------------------------------------------------
+  // 3) LOCK ETH + DRAW DAI
+  // ------------------------------------------------------------------
+
+  const drawDai = ethers.parseEther("5000");
+  const lockEth = ethers.parseEther("5");
+
+  const lockDrawCalldata =
+    proxyActions.interface.encodeFunctionData("lockETHAndDraw", [
       CDP_MANAGER,
       MCD_JUG,
       MCD_JOIN_ETH_A,
       MCD_JOIN_DAI,
-      ILK_ETH_A,
+      cdpId,
       drawDai,
     ]);
 
-    // Lock 5 ETH, draw 2,000 DAI
-    const lockEth = ethers.parseEther("5");
-    await (await proxy.execute(PROXY_ACTIONS, calldata, { value: lockEth })).wait();
+  await (
+    await proxy.execute(PROXY_ACTIONS, lockDrawCalldata, {
+      value: lockEth,
+      gasLimit: 8_000_000,
+    })
+  ).wait();
 
-    const daiBal = await dai.balanceOf(userAddr);
-    expect(daiBal).to.be.gte(drawDai);
+  // ------------------------------------------------------------------
+  // 4) ASSERTIONS
+  // ------------------------------------------------------------------
 
-    // Optional: sanity check vault exists (manager emits CDP id but here we didn't decode return bytes32)
-    const manager = await ethers.getContractAt(ICDP_MANAGER_ABI, CDP_MANAGER, user);
-    // (If you want: parse returned bytes from execute() to recover cdp id; keeping minimal here.)
-    expect(await manager.owns(1).catch(() => ethers.ZeroAddress)).to.exist;
-  });
+  const daiBal = await dai.balanceOf(userAddr);
+  expect(daiBal).to.be.gte(drawDai);
+});
+
 });
