@@ -16,6 +16,8 @@ import {
     MCD_JOIN_DAI,
     MCD_JOIN_ETH_A,
     MCD_JUG,
+    MCD_VAT,
+    MCD_SPOTTER,
     PROXY_ACTIONS,
     PROXY_REGISTRY,
 } from "./addresses";
@@ -28,19 +30,12 @@ describe("ProtectionContract + Maker Vault", function () {
     it("deploys ProtectionContract, opens Maker Vault, borrows DAI, and transfers ownership", async () => {
         const [user, otherUser] = await ethers.getSigners();
         const userAddr = await user.getAddress();
-        await setBalance(userAddr, "100"); // Enough ETH for gas + collateral
+        await setBalance(userAddr, "100");
 
-        // 1. Deploy ProtectionContract
-        const ProtectionFactory = await ethers.getContractFactory("ProtectionContract");
-        const protectionContract = await ProtectionFactory.deploy(userAddr);
-        await protectionContract.waitForDeployment(); // ethers v6
-
-        expect(await protectionContract.owner()).to.equal(userAddr);
-
-        // 2. Maker Vault Logic
         const dai = await ethers.getContractAt(IERC20_ABI, DAI, user);
         const registry = await ethers.getContractAt(IPROXY_REGISTRY_ABI, PROXY_REGISTRY, user);
 
+        // 1. Maker Vault Setup (DSProxy)
         let proxyAddr = await registry.proxies(userAddr);
         if (proxyAddr === ethers.ZeroAddress) {
             await (await registry.build()).wait();
@@ -56,15 +51,21 @@ describe("ProtectionContract + Maker Vault", function () {
             proxyAddr,
         ]);
 
-        // Read return value using staticCall
         const cdpBytes32 = await proxy.execute.staticCall(PROXY_ACTIONS, openCalldata, { gasLimit: 8_000_000 });
         const cdpId = BigInt(cdpBytes32);
         expect(cdpId).to.be.gt(0n);
 
-        // Execute open
         await (await proxy.execute(PROXY_ACTIONS, openCalldata, { gasLimit: 8_000_000 })).wait();
 
-        // Lock ETH and Draw DAI (using fixed values: 10 ETH, 10000 DAI)
+        // 2. Deploy ProtectionContract with cdpId
+        const ProtectionFactory = await ethers.getContractFactory("ProtectionContract");
+        const protectionContract = await ProtectionFactory.deploy(userAddr, MCD_VAT, MCD_SPOTTER, cdpId);
+        await protectionContract.waitForDeployment();
+
+        expect(await protectionContract.owner()).to.equal(userAddr);
+        expect(await protectionContract.cdpId()).to.equal(cdpId);
+
+        // 3. Lock ETH and Draw DAI
         const drawDai = ethers.parseEther("10000");
         const lockEth = ethers.parseEther("10");
 
@@ -87,8 +88,7 @@ describe("ProtectionContract + Maker Vault", function () {
         const daiBal = await dai.balanceOf(userAddr);
         expect(daiBal).to.be.gte(drawDai);
 
-        // 3. Transfer CDP to ProtectionContract
-        // The "give" function in ProxyActions calls manager.give(cdp, dst)
+        // 4. Transfer CDP to ProtectionContract
         const giveCalldata = proxyActions.interface.encodeFunctionData("give", [
             CDP_MANAGER,
             cdpId,
@@ -101,9 +101,28 @@ describe("ProtectionContract + Maker Vault", function () {
             })
         ).wait();
 
-        // Verify ownership
         const cdpManager = await ethers.getContractAt(ICDP_MANAGER_ABI, CDP_MANAGER, user);
         const owner = await cdpManager.owns(cdpId);
         expect(owner).to.equal(await protectionContract.getAddress());
+
+        // 5. GhostBuffer Deposits
+        const ethDeposit = ethers.parseEther("1");
+        await (await protectionContract.deposit(ethers.ZeroAddress, ethDeposit, { value: ethDeposit })).wait();
+        expect(await protectionContract.ghostBuffers(ethers.ZeroAddress)).to.equal(ethDeposit);
+
+        await (await dai.approve(await protectionContract.getAddress(), drawDai)).wait();
+        await (await protectionContract.deposit(DAI, drawDai)).wait();
+        expect(await protectionContract.ghostBuffers(DAI)).to.equal(drawDai);
+
+        // 6. Price Helpers
+        const currentPriceRay = await protectionContract.getCurrentPrice(ILK_ETH_A);
+        const liqPriceRay = await protectionContract.getLiquidationPrice(ILK_ETH_A);
+
+        console.log("Current ETH Price (ray):", currentPriceRay.toString());
+        console.log("Liquidation ETH Price (ray):", liqPriceRay.toString());
+
+        expect(currentPriceRay).to.be.gt(0n);
+        expect(liqPriceRay).to.be.gt(0n);
+        expect(currentPriceRay).to.be.gt(liqPriceRay);
     });
 });
