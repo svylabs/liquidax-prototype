@@ -20,6 +20,7 @@ import {
     MCD_SPOTTER,
     PROXY_ACTIONS,
     PROXY_REGISTRY,
+    WETH,
 } from "./addresses";
 
 describe("ProtectionContract Simulation", function () {
@@ -68,7 +69,7 @@ describe("ProtectionContract Simulation", function () {
         // Check current price to set a reasonable borrow
         const PriceFactory = await ethers.getContractFactory("ProtectionContract");
         // Dummy deploy to check price
-        const dummy = await PriceFactory.deploy(userAddr, MCD_VAT, MCD_SPOTTER, CDP_MANAGER, MCD_JOIN_ETH_A, cdpId, 200n);
+        const dummy = await PriceFactory.deploy(userAddr, MCD_VAT, MCD_SPOTTER, CDP_MANAGER, MCD_JOIN_ETH_A, WETH, cdpId, 200n);
         const rayPrice = await dummy.getCurrentPrice(ILK_ETH_A);
         const price = Number(rayPrice) / 1e27;
         console.log("Current ETH Price:", price);
@@ -84,7 +85,7 @@ describe("ProtectionContract Simulation", function () {
         // 3. Liquidax deploys ProtectionContract
         const targetRatio = 180n; // Protect if drops below 180%
         const protectionContract = await PriceFactory.connect(liquidax).deploy(
-            userAddr, MCD_VAT, MCD_SPOTTER, CDP_MANAGER, MCD_JOIN_ETH_A, cdpId, targetRatio
+            userAddr, MCD_VAT, MCD_SPOTTER, CDP_MANAGER, MCD_JOIN_ETH_A, WETH, cdpId, targetRatio
         );
         await protectionContract.waitForDeployment();
         const protAddr = await protectionContract.getAddress();
@@ -99,25 +100,6 @@ describe("ProtectionContract Simulation", function () {
 
         const cdpManager = await ethers.getContractAt(ICDP_MANAGER_ABI, CDP_MANAGER, user);
         const urn = await cdpManager.urns(cdpId);
-
-        // TEST: Manual join
-        const ethJoin = await ethers.getContractAt([
-            "function join(address) external payable",
-            "function ilk() external view returns (bytes32)",
-            "function vat() external view returns (address)"
-        ], MCD_JOIN_ETH_A, user);
-
-        console.log("Join Ilk:", await ethJoin.ilk());
-        console.log("Join Vat:", await ethJoin.vat());
-        console.log("Expected Ilk:", ILK_ETH_A);
-        console.log("Urn:", urn);
-
-        try {
-            await (await ethJoin.join(urn, { value: ethers.parseEther("0.1"), gasLimit: 500000 })).wait();
-            console.log("Manual join successful");
-        } catch (e) {
-            console.log("Manual join failed");
-        }
 
         // Initial State Check
         let state = await getVatState(ILK_ETH_A, urn);
@@ -162,7 +144,6 @@ describe("ProtectionContract Simulation", function () {
 
         // --- CRASH 2: Another -10% ---
         console.log("\n--- Simulating another 10% crash ---");
-        const crash2Factor = 0.75; // Total 25% drop from start
         const newSpot2 = BigInt(Math.floor(Number(newSpot1) * 0.9)); // 10% from previous
         await network.provider.send("hardhat_setStorageAt", [MCD_VAT, spotSlot, ethers.toBeHex(newSpot2, 32)]);
 
@@ -180,5 +161,25 @@ describe("ProtectionContract Simulation", function () {
         buffer = await protectionContract.ghostBuffers(ethers.ZeroAddress);
         console.log("GhostBuffer Total Used:", ethers.formatEther(buffer.totalUsed), "ETH");
         expect(buffer.usageCount).to.equal(2n);
+
+        // --- CRASH 3: Another -15% ---
+        console.log("\n--- Simulating another 15% crash ---");
+        const newSpot3 = BigInt(Math.floor(Number(newSpot2) * 0.85));
+        await network.provider.send("hardhat_setStorageAt", [MCD_VAT, spotSlot, ethers.toBeHex(newSpot3, 32)]);
+
+        const price3 = Number(await protectionContract.getCurrentPrice(ILK_ETH_A)) / 1e27;
+        state = await getVatState(ILK_ETH_A, urn);
+        cr = (Number(state.ink) * price3 * 100) / (Number(state.art) * (Number(state.rate) / 1e27));
+        console.log("CR after third crash:", cr.toFixed(2), "%");
+
+        await (await protectionContract.connect(liquidax).protect()).wait();
+
+        state = await getVatState(ILK_ETH_A, urn);
+        cr = (Number(state.ink) * price3 * 100) / (Number(state.art) * (Number(state.rate) / 1e27));
+        console.log("CR after third protection:", cr.toFixed(2), "%");
+
+        buffer = await protectionContract.ghostBuffers(ethers.ZeroAddress);
+        console.log("GhostBuffer Total Used:", ethers.formatEther(buffer.totalUsed), "ETH");
+        expect(buffer.usageCount).to.equal(3n);
     });
 });
