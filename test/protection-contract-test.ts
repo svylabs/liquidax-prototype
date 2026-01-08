@@ -62,7 +62,7 @@ describe("ProtectionContract + Maker Vault", function () {
         const protectionContract = await ProtectionFactory.deploy(userAddr, MCD_VAT, MCD_SPOTTER, cdpId);
         await protectionContract.waitForDeployment();
 
-        expect(await protectionContract.owner()).to.equal(userAddr);
+        expect(await protectionContract.vaultOwner()).to.equal(userAddr);
         expect(await protectionContract.cdpId()).to.equal(cdpId);
 
         // 3. Lock ETH and Draw DAI
@@ -108,11 +108,17 @@ describe("ProtectionContract + Maker Vault", function () {
         // 5. GhostBuffer Deposits
         const ethDeposit = ethers.parseEther("1");
         await (await protectionContract.deposit(ethers.ZeroAddress, ethDeposit, { value: ethDeposit })).wait();
-        expect(await protectionContract.ghostBuffers(ethers.ZeroAddress)).to.equal(ethDeposit);
+        let ethBuffer = await protectionContract.ghostBuffers(ethers.ZeroAddress);
+        expect(ethBuffer.totalDeposited).to.equal(ethDeposit);
+        expect(ethBuffer.totalUsed).to.equal(0n);
+        expect(ethBuffer.usageCount).to.equal(0n);
 
         await (await dai.approve(await protectionContract.getAddress(), drawDai)).wait();
         await (await protectionContract.deposit(DAI, drawDai)).wait();
-        expect(await protectionContract.ghostBuffers(DAI)).to.equal(drawDai);
+        let daiBuffer = await protectionContract.ghostBuffers(DAI);
+        expect(daiBuffer.totalDeposited).to.equal(drawDai);
+        expect(daiBuffer.totalUsed).to.equal(0n);
+        expect(daiBuffer.usageCount).to.equal(0n);
 
         // 6. Price Helpers
         const currentPriceRay = await protectionContract.getCurrentPrice(ILK_ETH_A);

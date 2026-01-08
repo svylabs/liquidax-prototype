@@ -1,24 +1,31 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
 
-import "@openzeppelin/contracts/access/Ownable.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "./interfaces/IVat.sol";
 import "./interfaces/ISpotter.sol";
 
-contract ProtectionContract is Ownable {
+contract ProtectionContract {
+    struct GhostBuffer {
+        uint256 totalDeposited;
+        uint256 totalUsed;
+        uint256 usageCount;
+    }
+
     IVat public immutable vat;
     ISpotter public immutable spotter;
     uint256 public immutable cdpId;
+    address public immutable vaultOwner;
 
-    mapping(address => uint256) public ghostBuffers;
+    mapping(address => GhostBuffer) public ghostBuffers;
 
     constructor(
-        address initialOwner, 
+        address _vaultOwner, 
         address _vat, 
         address _spotter,
         uint256 _cdpId
-    ) Ownable(initialOwner) {
+    ) {
+        vaultOwner = _vaultOwner;
         vat = IVat(_vat);
         spotter = ISpotter(_spotter);
         cdpId = _cdpId;
@@ -31,7 +38,7 @@ contract ProtectionContract is Ownable {
             require(msg.value == 0, "ETH sent for ERC20 deposit");
             IERC20(token).transferFrom(msg.sender, address(this), amount);
         }
-        ghostBuffers[token] += amount;
+        ghostBuffers[token].totalDeposited += amount;
     }
 
     function getCurrentPrice(bytes32 ilk) public view returns (uint256) {
