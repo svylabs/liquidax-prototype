@@ -58,12 +58,14 @@ describe("ProtectionContract + Maker Vault", function () {
         await (await proxy.execute(PROXY_ACTIONS, openCalldata, { gasLimit: 8_000_000 })).wait();
 
         // 2. Deploy ProtectionContract with cdpId
+        const targetRatio = 200n; // 200%
         const ProtectionFactory = await ethers.getContractFactory("ProtectionContract");
-        const protectionContract = await ProtectionFactory.deploy(userAddr, MCD_VAT, MCD_SPOTTER, cdpId);
+        const protectionContract = await ProtectionFactory.deploy(userAddr, MCD_VAT, MCD_SPOTTER, cdpId, targetRatio);
         await protectionContract.waitForDeployment();
 
         expect(await protectionContract.vaultOwner()).to.equal(userAddr);
         expect(await protectionContract.cdpId()).to.equal(cdpId);
+        expect(await protectionContract.targetCollateralRatio()).to.equal(targetRatio);
 
         // 3. Lock ETH and Draw DAI
         const drawDai = ethers.parseEther("10000");

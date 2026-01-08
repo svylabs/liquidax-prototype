@@ -12,7 +12,6 @@ export async function resetFork() {
       {
         forking: {
           jsonRpcUrl: url,
-          blockNumber,
         },
       },
     ],
