@@ -84,6 +84,25 @@ To run a local persistent testnet that you can connect to with Metamask:
 > [!TIP]
 > Since this is a fork of mainnet, you can interact with any mainnet protocol (Maker, Aave, Uniswap) using local simulated funds.
 
+## Price Manipulation
+
+You can easily manipulate the Maker oracle price on your local network to test the protection mechanism:
+
+- **Drop price by 10%**:
+  ```bash
+  npm run price:update -- --drop 10
+  ```
+- **Increase price by 20%**:
+  ```bash
+  npm run price:update -- --increase 20
+  ```
+- **Set a specific price**:
+  ```bash
+  npm run price:update -- --price 2500
+  ```
+
+This script updates the `Vat` storage directly, bypassing the need for complex oracle feeders.
+
 ## MakerDAO Interaction Deep Dive
 
 This sections details how the prototype interacts with the core MakerDAO protocol.
@@ -157,6 +176,8 @@ When called:
 - `contracts/`: Solidity source files.
   - `ProtectionContract.sol`: Main logic for monitoring and protection.
   - `interfaces/`: MakerDAO and WETH interfaces.
+- `tasks/`: Hardhat tasks for automation.
+  - `price-update.ts`: Maker price manipulation tool.
 - `test/`: Hardhat tests.
   - `protection-simulation-test.ts`: Complex scenario with simulated price crashes.
 - `scripts/`: Utility scripts for debugging and slot discovery.

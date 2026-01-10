@@ -47,3 +47,13 @@ export const ICDP_MANAGER_ABI = [
   "function urns(uint256) view returns (address)",
   "function owns(uint256) view returns (address)",
 ];
+
+export const ISPOTTER_ABI = [
+  "function par() view returns (uint256)",
+  "function ilks(bytes32) view returns (address pip, uint256 mat)",
+];
+
+export const IVAT_ABI = [
+  "function ilks(bytes32) view returns (uint256 Art, uint256 rate, uint256 spot, uint256 line, uint256 dust)",
+  "function urns(bytes32, address) view returns (uint256 ink, uint256 art)",
+];
