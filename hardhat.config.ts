@@ -18,10 +18,13 @@ const config: HardhatUserConfig = {
     hardhat: {
       forking: MAINNET_RPC_URL
         ? {
-            url: MAINNET_RPC_URL,
-            blockNumber: FORK_BLOCK_NUMBER,
-          }
+          url: MAINNET_RPC_URL,
+          blockNumber: FORK_BLOCK_NUMBER,
+        }
         : undefined,
+    },
+    localnet: {
+      url: "http://127.0.0.1:8545",
     },
   },
 };

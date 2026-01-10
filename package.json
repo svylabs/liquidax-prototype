@@ -11,6 +11,8 @@
   "scripts": {
     "test": "hardhat test",
     "test:aave": "hardhat test test/aave-borrow-test.ts",
-    "test:maker": "hardhat test test/maker-borrow-test.ts"
+    "test:maker": "hardhat test test/maker-borrow-test.ts",
+    "localnet:prepare": "source .env && anvil --fork-url $MAINNET_RPC_URL --fork-block-number $FORK_BLOCK_NUMBER --dump-state .anvil-state.json",
+    "localnet:start": "source .env && anvil --fork-url $MAINNET_RPC_URL --fork-block-number $FORK_BLOCK_NUMBER --load-state .anvil-state.json --dump-state .anvil-state.json"
   }
 }

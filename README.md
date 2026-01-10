@@ -15,6 +15,11 @@ High-leverage positions in MakerDAO face the risk of liquidation during sharp ma
 
 - Node.js (v18+ recommended)
 - `npm` or `yarn`
+- **Foundry (Anvil)**: Required for the local testnet.
+  ```bash
+  curl -L https://foundry.paradigm.xyz | bash
+  foundryup
+  ```
 
 ### Installation
 
@@ -53,6 +58,31 @@ Run the simulation test where we manipulate the MakerDAO oracle price to trigger
 ```bash
 npx hardhat test test/protection-simulation-test.ts
 ```
+
+## Local Testnet & Metamask
+
+To run a local persistent testnet that you can connect to with Metamask:
+
+1. **Prepare the Initial State**:
+   This will fork mainnet at the specified block and dump the state to `.anvil-state.json`.
+   ```bash
+   npm run localnet:prepare
+   ```
+
+2. **Start the Network**:
+   This will load the state from the previous step and continue persisting changes.
+   ```bash
+   npm run localnet:start
+   ```
+
+3. **Connect Metamask**:
+   - **RPC URL**: `http://127.0.0.1:8545`
+   - **Chain ID**: `31337` (Anvil default)
+   - **Currency Symbol**: `ETH`
+   - **Import Accounts**: Use one of the private keys printed in the terminal when you run `localnet:start`.
+
+> [!TIP]
+> Since this is a fork of mainnet, you can interact with any mainnet protocol (Maker, Aave, Uniswap) using local simulated funds.
 
 ## MakerDAO Interaction Deep Dive
 
