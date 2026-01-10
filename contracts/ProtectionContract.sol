@@ -57,6 +57,8 @@ contract ProtectionContract {
         ghostBuffers[token].totalDeposited += amount;
     }
 
+
+
     function protect() external {
         bytes32 ilk = cdpManager.ilks(cdpId);
         address urn = cdpManager.urns(cdpId);
