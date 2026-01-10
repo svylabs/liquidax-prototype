@@ -2,6 +2,7 @@ import { HardhatUserConfig } from "hardhat/config";
 import "@nomicfoundation/hardhat-toolbox";
 import * as dotenv from "dotenv";
 import "./tasks/price-update";
+import "./tasks/maker-borrow";
 
 dotenv.config();
 

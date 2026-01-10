@@ -33,6 +33,7 @@ Create a `.env` file with the following variables for mainnet forking:
 
 ```env
 MAINNET_RPC_URL=https://eth-mainnet.g.alchemy.com/v2/YOUR_API_KEY
+PRIVATE_KEY=0x... # Your private key for local interactions
 ```
 
 ## Running the Project
@@ -58,6 +59,22 @@ Run the simulation test where we manipulate the MakerDAO oracle price to trigger
 ```bash
 npx hardhat test test/protection-simulation-test.ts
 ```
+
+To quickly create a Maker Vault, deposit ETH as collateral, and borrow DAI on your local network:
+
+1. Ensure `localnet:start` is running.
+2. Run the task (pass arguments for ETH and DAI):
+   ```bash
+   npx hardhat maker:borrow --eth 10 --dai 10000 --network localnet
+   ```
+
+> [!NOTE]
+> MakerDAO has a "dust limit" (minimum debt). On this fork, trying to borrow less than ~10,000 DAI may cause the transaction to revert.
+
+This script will:
+- Identify or create a `DSProxy` for your wallet.
+- Execute a bundled action to open a vault, lock ETH, and draw DAI.
+- Output your new DAI balance.
 
 ## Local Testnet & Metamask
 
