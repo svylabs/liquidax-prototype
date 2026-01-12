@@ -3,6 +3,7 @@ import "@nomicfoundation/hardhat-toolbox";
 import * as dotenv from "dotenv";
 import "./tasks/price-update";
 import "./tasks/maker-borrow";
+import "./tasks/actor";
 
 dotenv.config();
 
