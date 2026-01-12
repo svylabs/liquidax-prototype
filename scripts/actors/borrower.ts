@@ -1,5 +1,5 @@
 import { ethers } from "hardhat";
-import { getWallet, parseArgs, log } from "./actor-utils";
+import { getWallet, parseArgs, log, loadScenario, updateScenarioActor, getActor } from "./actor-utils";
 import {
     IPROXY_REGISTRY_ABI,
     IDS_PROXY_ABI,
@@ -22,11 +22,21 @@ export const actions: Record<string, (args: string[]) => Promise<void>> = {
         const params = parseArgs(args);
         const ethAmount = params.eth || "1.0";
         const daiAmount = params.dai || "100";
+        const scenarioPath = params.scenario;
+        const actorName = params.actor;
 
-        const wallet = await getWallet();
+        let wallet;
+        if (scenarioPath && actorName) {
+            const scenario = loadScenario(scenarioPath);
+            const actor = getActor(scenario, actorName);
+            if (!actor) throw new Error(`Actor ${actorName} not found in scenario`);
+            wallet = await getWallet(actor.privateKey);
+        } else {
+            wallet = await getWallet();
+        }
+
         const userAddr = await wallet.getAddress();
-
-        log.info(`Using wallet: ${userAddr}`);
+        log.info(`Using wallet: ${userAddr} (${actorName || "Default"})`);
 
         // 1) Get/build DSProxy
         const registry = await ethers.getContractAt(IPROXY_REGISTRY_ABI, PROXY_REGISTRY, wallet);
@@ -63,13 +73,38 @@ export const actions: Record<string, (args: string[]) => Promise<void>> = {
         const dai = await ethers.getContractAt(IERC20_ABI, DAI, wallet);
         const balance = await dai.balanceOf(userAddr);
         log.success(`New DAI Balance: ${ethers.formatEther(balance)} DAI`);
+
+        // Persistence
+        if (scenarioPath && actorName) {
+            updateScenarioActor(scenarioPath, actorName, (actor) => {
+                actor.state.cdpId = "TBD"; // We'd need to parse logs or use staticCall if we wanted the exact ID here
+                actor.state.ethDeposited = (Number(actor.state.ethDeposited) || 0) + Number(ethAmount);
+                actor.state.daiBorrowed = (Number(actor.state.daiBorrowed) || 0) + Number(daiAmount);
+            });
+            log.info(`Scenario ${scenarioPath} updated for actor ${actorName}.`);
+        }
     },
-    "check-balance": async () => {
-        const wallet = await getWallet();
+    "check-balance": async (args: string[]) => {
+        const params = parseArgs(args);
+        const scenarioPath = params.scenario;
+        const actorName = params.actor;
+
+        let wallet;
+        if (scenarioPath && actorName) {
+            const scenario = loadScenario(scenarioPath);
+            const actor = getActor(scenario, actorName);
+            if (!actor) throw new Error(`Actor ${actorName} not found in scenario`);
+            wallet = await getWallet(actor.privateKey);
+        } else {
+            wallet = await getWallet();
+        }
+
         const userAddr = await wallet.getAddress();
         const dai = await ethers.getContractAt(IERC20_ABI, DAI, wallet);
         const ethBal = await ethers.provider.getBalance(userAddr);
         const daiBal = await dai.balanceOf(userAddr);
+
+        log.info(`Actor: ${actorName || "Default"}`);
         log.info(`Wallet: ${userAddr}`);
         log.info(`ETH Balance: ${ethers.formatEther(ethBal)} ETH`);
         log.info(`DAI Balance: ${ethers.formatEther(daiBal)} DAI`);

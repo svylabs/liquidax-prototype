@@ -4,6 +4,7 @@ import * as dotenv from "dotenv";
 import "./tasks/price-update";
 import "./tasks/maker-borrow";
 import "./tasks/actor";
+import "./tasks/scenario-init";
 
 dotenv.config();
 
