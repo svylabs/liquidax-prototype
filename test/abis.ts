@@ -39,6 +39,8 @@ export const IPROXY_ACTIONS_ABI = [
   // wipe DAI and free ETH (optional helper for cleanup)
   "function wipeAllAndFreeETH(address manager,address ethJoin,address daiJoin,uint256 cdp,uint256 wadC) payable",
   "function give(address manager, uint256 cdp, address dst)",
+  "function lockETH(address manager, address ethJoin, uint256 cdp) payable",
+  "function draw(address manager, address jug, address daiJoin, uint256 cdp, uint256 wadD)",
 ];
 
 

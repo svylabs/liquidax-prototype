@@ -20,6 +20,7 @@ import {
     MCD_SPOTTER,
     PROXY_ACTIONS,
     PROXY_REGISTRY,
+    WETH,
 } from "./addresses";
 
 describe("ProtectionContract + Maker Vault", function () {
@@ -60,7 +61,16 @@ describe("ProtectionContract + Maker Vault", function () {
         // 2. Deploy ProtectionContract with cdpId
         const targetRatio = 200n; // 200%
         const ProtectionFactory = await ethers.getContractFactory("ProtectionContract");
-        const protectionContract = await ProtectionFactory.deploy(userAddr, MCD_VAT, MCD_SPOTTER, cdpId, targetRatio);
+        const protectionContract = await ProtectionFactory.deploy(
+            userAddr,
+            MCD_VAT,
+            MCD_SPOTTER,
+            CDP_MANAGER,
+            MCD_JOIN_ETH_A,
+            WETH, // WETH address
+            cdpId,
+            targetRatio
+        );
         await protectionContract.waitForDeployment();
 
         expect(await protectionContract.vaultOwner()).to.equal(userAddr);
@@ -126,11 +136,26 @@ describe("ProtectionContract + Maker Vault", function () {
         const currentPriceRay = await protectionContract.getCurrentPrice(ILK_ETH_A);
         const liqPriceRay = await protectionContract.getLiquidationPrice(ILK_ETH_A);
 
-        console.log("Current ETH Price (ray):", currentPriceRay.toString());
-        console.log("Liquidation ETH Price (ray):", liqPriceRay.toString());
-
         expect(currentPriceRay).to.be.gt(0n);
         expect(liqPriceRay).to.be.gt(0n);
         expect(currentPriceRay).to.be.gt(liqPriceRay);
+
+        // 7. Security Check: Original Creator cannot operate the vault
+        const ownerAtCheck = await cdpManager.owns(cdpId);
+
+        const drawCalldata = proxyActions.interface.encodeFunctionData("draw", [
+            CDP_MANAGER,
+            MCD_JUG,
+            MCD_JOIN_DAI,
+            cdpId,
+            ethers.parseEther("100"),
+        ]);
+
+        // This should fail because the proxy no longer owns the CDP
+        await expect(
+            proxy.execute(PROXY_ACTIONS, drawCalldata, {
+                gasLimit: 8_000_000,
+            })
+        ).to.be.reverted;
     });
 });
