@@ -12,7 +12,7 @@ export const actions: Record<string, (args: string[]) => Promise<any>> = {
     "deploy-protection": async (args: string[]) => {
         const params = parseArgs(args);
         const borrowerName = params.borrower;
-        const botName = params.bot || params.actor;
+        const botName = params.actor;
         const targetRatio = params.ratio || "200";
         const scenarioPath = params.scenario;
 
@@ -71,7 +71,7 @@ export const actions: Record<string, (args: string[]) => Promise<any>> = {
 
         return {
             protectionAddr,
-            bot: botName || "default",
+            actor: botName || "default",
             borrower: borrowerName,
             cdpId,
             targetRatio,

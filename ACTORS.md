@@ -15,14 +15,26 @@ npx hardhat scenario:init --name alpha
 ```
 *Creates `scenarios/scenario-alpha.json`.*
 
-### Creating and Funding Actors
+---
 
-Use the `system` actor to create new wallets, fund them, and add them to your scenario:
-
+## System Actor
+ 
+The `system` actor handles administrative tasks like creating and funding new actor wallets within a scenario.
+ 
+### Actions
+ 
+#### `create-actor`
+Generates a new wallet, funds it with ETH from the main account, and adds it to the scenario.
+- **Args**:
+    - `name`: (Required) Name for the new actor.
+    - `role`: (Optional) Role for the actor (e.g., `borrower`, `bot`).
+    - `funding`: (Optional) Amount of ETH to send to the new wallet (default: `1.0`).
+    - `scenario`: (Required) Path to scenario JSON.
+ 
+**Example**:
 ```bash
 npm run actor -- system create-actor name alice scenario scenario-alpha.json funding 10
 ```
-*Generates a new wallet, sends 10 ETH from the main account, and adds Alice to `scenario-alpha.json`.*
 
 ---
 
@@ -74,6 +86,17 @@ Checks the ETH and DAI balance of the configured wallet.
 npm run actor -- borrower check-balance actor alice scenario scenario-alpha.json
 ```
 
+#### `protect-vault`
+Transfers ownership of a Maker Vault to a `ProtectionContract`.
+- **Args**:
+    - `actor`: (Required) Borrower name in scenario.
+    - `scenario`: (Required) Path to scenario JSON.
+
+**Example**:
+```bash
+npm run actor -- borrower protect-vault actor alice scenario scenario-alpha.json
+```
+
 ---
 
 ## Bot Actor
@@ -87,12 +110,12 @@ Deploys a `ProtectionContract` for a specific borrower.
 - **Args**:
     - `borrower`: (Required) Borrower name in scenario.
     - `ratio`: (Optional) Target collateral ratio (default: `200`).
-    - `bot`: (Optional) Bot name in scenario to use for deployment. Defaults to `actor` name or default wallet.
+    - `actor`: (Optional) Bot name in scenario to use for deployment. Defaults to default wallet.
     - `scenario`: (Required) Path to scenario JSON.
 
 **Example**:
 ```bash
-npm run actor -- bot deploy-protection bot sentinel borrower alice ratio 250 scenario scenario-alpha.json
+npm run actor -- bot deploy-protection actor sentinel borrower alice ratio 250 scenario scenario-alpha.json
 ```
 
 ---
@@ -133,7 +156,7 @@ npm run actor -- borrower open-vault actor alice scenario scenario-security-test
 ### 4. Deploy Protection
 The sentinel bot deploys a protection contract for Alice's new vault.
 ```bash
-npm run actor -- bot deploy-protection bot sentinel borrower alice ratio 250 scenario scenario-security-test.json
+npm run actor -- bot deploy-protection actor sentinel borrower alice ratio 250 scenario scenario-security-test.json
 ```
 
 ### 5. Protect the Vault
