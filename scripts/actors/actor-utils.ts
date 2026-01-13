@@ -79,16 +79,32 @@ export interface Scenario {
 import { IERC20_ABI } from "../../test/abis";
 import { DAI } from "../../test/addresses";
 
+function resolveScenarioPath(scenarioPath: string): string {
+    if (path.isAbsolute(scenarioPath)) return scenarioPath;
+
+    // 1. Try exact path from root
+    const rootPath = path.join(process.cwd(), scenarioPath);
+    if (fs.existsSync(rootPath)) return rootPath;
+
+    // 2. Try in scenarios/
+    const scenariosPath = path.join(process.cwd(), "scenarios", scenarioPath);
+    return scenariosPath;
+}
+
 export function loadScenario(scenarioPath: string): Scenario {
-    const fullPath = path.isAbsolute(scenarioPath) ? scenarioPath : path.join(process.cwd(), scenarioPath);
+    const fullPath = resolveScenarioPath(scenarioPath);
     if (!fs.existsSync(fullPath)) {
-        throw new Error(`Scenario file not found: ${scenarioPath}`);
+        throw new Error(`Scenario file not found: ${scenarioPath} (tried ${fullPath})`);
     }
     return JSON.parse(fs.readFileSync(fullPath, "utf8"));
 }
 
 export function saveScenario(scenarioPath: string, scenario: Scenario) {
-    const fullPath = path.isAbsolute(scenarioPath) ? scenarioPath : path.join(process.cwd(), scenarioPath);
+    const fullPath = resolveScenarioPath(scenarioPath);
+    const dir = path.dirname(fullPath);
+    if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+    }
     fs.writeFileSync(fullPath, JSON.stringify(scenario, null, 2));
 }
 

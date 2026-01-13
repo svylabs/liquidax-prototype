@@ -4,7 +4,7 @@ The Actor CLI allows you to perform various actions as different actors in the L
 
 ## Scenarios
 
-Scenarios allow you to persist actor states (like CDP IDs and balances) and manage multiple actors in a single JSON file. They also automatically record a **history** of all actions performed.
+Scenarios allow you to persist actor states (like CDP IDs and balances) and manage multiple actors in a single JSON file. They also automatically record a **sequence** of all actions performed. All scenario files are stored in the `scenarios/` directory.
 
 ### Initializing a Scenario
 
@@ -13,7 +13,7 @@ Use `scenario:init` to create a new scenario file:
 ```bash
 npx hardhat scenario:init --name alpha
 ```
-*Creates `scenario-alpha.json`.*
+*Creates `scenarios/scenario-alpha.json`.*
 
 ### Creating and Funding Actors
 

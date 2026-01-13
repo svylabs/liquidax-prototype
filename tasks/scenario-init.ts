@@ -7,10 +7,15 @@ task("scenario:init", "Initializes a new scenario JSON file")
     .setAction(async (taskArgs) => {
         const { name } = taskArgs;
         const filename = `scenario-${name}.json`;
-        const filePath = path.join(process.cwd(), filename);
+        const dirPath = path.join(process.cwd(), "scenarios");
+        const filePath = path.join(dirPath, filename);
+
+        if (!fs.existsSync(dirPath)) {
+            fs.mkdirSync(dirPath, { recursive: true });
+        }
 
         if (fs.existsSync(filePath)) {
-            console.error(`[ERROR] Scenario file ${filename} already exists.`);
+            console.error(`[ERROR] Scenario file ${filename} already exists in scenarios/.`);
             return;
         }
 
@@ -22,5 +27,5 @@ task("scenario:init", "Initializes a new scenario JSON file")
         };
 
         fs.writeFileSync(filePath, JSON.stringify(scenario, null, 2));
-        console.log(`[SUCCESS] Initialized scenario file: ${filename}`);
+        console.log(`[SUCCESS] Initialized scenario file: scenarios/${filename}`);
     });
