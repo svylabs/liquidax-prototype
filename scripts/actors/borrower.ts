@@ -4,6 +4,7 @@ import {
     IPROXY_REGISTRY_ABI,
     IDS_PROXY_ABI,
     IPROXY_ACTIONS_ABI,
+    ICDP_MANAGER_ABI,
     IERC20_ABI,
 } from "../../test/abis";
 import {
@@ -68,7 +69,22 @@ export const actions: Record<string, (args: string[]) => Promise<void>> = {
         });
 
         log.info(`Transaction sent: ${tx.hash}`);
-        await tx.wait();
+        const receipt = await tx.wait();
+
+        // 3) Parse CDP ID
+        let cdpId = "TBD";
+        const managerInterface = new ethers.Interface(ICDP_MANAGER_ABI);
+        for (const logItem of receipt?.logs || []) {
+            if (logItem.address.toLowerCase() === CDP_MANAGER.toLowerCase()) {
+                try {
+                    const parsed = managerInterface.parseLog(logItem);
+                    if (parsed?.name === "NewCdp") {
+                        cdpId = parsed.args.cdp.toString();
+                        log.info(`Captured CDP ID: ${cdpId}`);
+                    }
+                } catch (e) { }
+            }
+        }
 
         const dai = await ethers.getContractAt(IERC20_ABI, DAI, wallet);
         const balance = await dai.balanceOf(userAddr);
@@ -77,7 +93,7 @@ export const actions: Record<string, (args: string[]) => Promise<void>> = {
         // Persistence
         if (scenarioPath && actorName) {
             updateScenarioActor(scenarioPath, actorName, (actor) => {
-                actor.state.cdpId = "TBD"; // We'd need to parse logs or use staticCall if we wanted the exact ID here
+                actor.state.cdpId = cdpId;
                 actor.state.ethDeposited = (Number(actor.state.ethDeposited) || 0) + Number(ethAmount);
                 actor.state.daiBorrowed = (Number(actor.state.daiBorrowed) || 0) + Number(daiAmount);
             });

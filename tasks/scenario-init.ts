@@ -17,7 +17,8 @@ task("scenario:init", "Initializes a new scenario JSON file")
         const scenario = {
             name,
             actors: [],
-            parameters: {}
+            parameters: {},
+            history: []
         };
 
         fs.writeFileSync(filePath, JSON.stringify(scenario, null, 2));

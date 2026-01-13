@@ -45,6 +45,7 @@ export const IPROXY_ACTIONS_ABI = [
 
 
 export const ICDP_MANAGER_ABI = [
+  "event NewCdp(address indexed usr, address indexed own, uint256 indexed cdp)",
   "function ilks(uint256) view returns (bytes32)",
   "function urns(uint256) view returns (address)",
   "function owns(uint256) view returns (address)",

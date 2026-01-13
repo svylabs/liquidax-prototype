@@ -1,5 +1,6 @@
 import { task } from "hardhat/config";
 import * as path from "path";
+import { loadScenario, saveScenario, parseArgs, captureActorSnapshot } from "../scripts/actors/actor-utils";
 
 task("actor", "Runs an actor action")
     .addPositionalParam("actor", "The actor name (e.g., borrower)")
@@ -7,14 +8,23 @@ task("actor", "Runs an actor action")
     .addOptionalVariadicPositionalParam("args", "Extra arguments for the action", [])
     .addOptionalParam("scenario", "Path to scenario JSON", "")
     .setAction(async (taskArgs) => {
-        const { actor: actorName, action: actionName, args, scenario: scenarioPath } = taskArgs;
+        let { actor: actorName, action: actionName, args, scenario: scenarioPath } = taskArgs;
 
-        // Add scenario to args if present for convenience in parseArgs
-        const finalArgs = scenarioPath ? [...args, "scenario", scenarioPath] : args;
+        // If scenario is not set via --scenario, try to find it in variadic args
+        if (!scenarioPath) {
+            const scenarioIdx = args.indexOf("scenario");
+            if (scenarioIdx !== -1 && args[scenarioIdx + 1]) {
+                scenarioPath = args[scenarioIdx + 1];
+            }
+        }
+
+        // Ensure scenario is in args for actor-internal parsing
+        const finalArgs = scenarioPath && !args.includes("scenario") ? [...args, "scenario", scenarioPath] : args;
 
         // Use process.cwd() to ensure we are looking in the project root
         const actorFilePath = path.join(process.cwd(), "scripts", "actors", `${actorName}`);
 
+        let preState = {};
         try {
             const actorModule = await import(actorFilePath);
             const action = actorModule.actions[actionName];
@@ -26,10 +36,70 @@ task("actor", "Runs an actor action")
             }
 
             console.log(`[INFO] Running ${actorName}:${actionName}...`);
+
+            // Capture Pre-State
+            if (scenarioPath) {
+                const params = parseArgs(args);
+                const targetActor = params.actor || (actorName !== "system" ? actorName : null);
+                if (targetActor) {
+                    preState = await captureActorSnapshot(scenarioPath, targetActor);
+                }
+            }
+
             await action(finalArgs);
+
+            // Record Success
+            if (scenarioPath) {
+                const params = parseArgs(args);
+                const targetActor = params.actor || (actorName !== "system" ? actorName : null);
+                const postState = targetActor ? await captureActorSnapshot(scenarioPath, targetActor) : {};
+                recordHistory(scenarioPath, actorName, actionName, args, "success", preState, postState);
+            }
+
             console.log(`[SUCCESS] Done!`);
         } catch (err: any) {
             console.error(`[ERROR] Failed to run actor ${actorName}: ${err.message}`);
-            // console.error(err);
+
+            // Record Failure
+            if (scenarioPath) {
+                const params = parseArgs(args);
+                const targetActor = params.actor || (actorName !== "system" ? actorName : null);
+                const postState = targetActor ? await captureActorSnapshot(scenarioPath, targetActor) : {};
+
+                recordHistory(scenarioPath, actorName, actionName, args, "failed", preState, postState, err.message);
+            }
         }
     });
+
+function recordHistory(
+    scenarioPath: string,
+    actorName: string,
+    actionName: string,
+    args: string[],
+    status: string,
+    preState: any,
+    postState: any,
+    error?: string
+) {
+    try {
+        const scenario = loadScenario(scenarioPath);
+        const params = parseArgs(args);
+
+        scenario.history = scenario.history || [];
+        scenario.history.push({
+            timestamp: new Date().toISOString(),
+            actor: actorName === "system" ? "system" : (params.actor || "Default"),
+            action: actionName,
+            parameters: params,
+            status,
+            preState,
+            postState,
+            ...(error && { error })
+        } as any);
+
+        saveScenario(scenarioPath, scenario);
+        console.log(`[INFO] Action recorded in scenario history (${status}).`);
+    } catch (err: any) {
+        console.warn(`[WARNING] Failed to record history: ${err.message}`);
+    }
+}

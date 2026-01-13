@@ -1,4 +1,3 @@
-import { ethers } from "hardhat";
 import * as dotenv from "dotenv";
 
 import * as fs from "fs";
@@ -7,6 +6,7 @@ import * as path from "path";
 dotenv.config();
 
 export async function getWallet(privateKey?: string) {
+    const { ethers } = require("hardhat");
     const pk = privateKey || process.env.PRIVATE_KEY;
     if (!pk) {
         throw new Error("Private key not found. Provide it or set PRIVATE_KEY in .env");
@@ -58,11 +58,26 @@ export interface ActorData {
     state: Record<string, any>;
 }
 
+export interface ActionEntry {
+    timestamp: string;
+    actor: string;
+    action: string;
+    parameters: Record<string, any>;
+    status: string;
+    error?: string;
+    preState: Record<string, any>;
+    postState: Record<string, any>;
+}
+
 export interface Scenario {
     name: string;
     actors: ActorData[];
     parameters: Record<string, any>;
+    history: ActionEntry[];
 }
+
+import { IERC20_ABI } from "../../test/abis";
+import { DAI } from "../../test/addresses";
 
 export function loadScenario(scenarioPath: string): Scenario {
     const fullPath = path.isAbsolute(scenarioPath) ? scenarioPath : path.join(process.cwd(), scenarioPath);
@@ -79,6 +94,32 @@ export function saveScenario(scenarioPath: string, scenario: Scenario) {
 
 export function getActor(scenario: Scenario, actorName: string): ActorData | undefined {
     return scenario.actors.find(a => a.name === actorName);
+}
+
+export async function captureActorSnapshot(scenarioPath: string, actorName: string) {
+    try {
+        const scenario = loadScenario(scenarioPath);
+        const actor = getActor(scenario, actorName);
+        if (!actor) return {};
+
+        const { ethers } = require("hardhat");
+        const wallet = await getWallet(actor.privateKey);
+        const ethBal = await ethers.provider.getBalance(wallet.address);
+
+        const dai = await ethers.getContractAt(IERC20_ABI, DAI, wallet);
+        let daiBal = BigInt(0);
+        try {
+            daiBal = await dai.balanceOf(wallet.address);
+        } catch (e) { }
+
+        return {
+            ethBalance: ethers.formatEther(ethBal),
+            daiBalance: ethers.formatEther(daiBal),
+            ...actor.state
+        };
+    } catch (err) {
+        return {};
+    }
 }
 
 export function updateScenarioActor(scenarioPath: string, actorName: string, updateFn: (actor: ActorData) => void) {

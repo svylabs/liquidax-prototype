@@ -4,7 +4,7 @@ The Actor CLI allows you to perform various actions as different actors in the L
 
 ## Scenarios
 
-Scenarios allow you to persist actor states (like CDP IDs and balances) and manage multiple actors in a single JSON file.
+Scenarios allow you to persist actor states (like CDP IDs and balances) and manage multiple actors in a single JSON file. They also automatically record a **history** of all actions performed.
 
 ### Initializing a Scenario
 
