@@ -46,14 +46,17 @@ task("actor", "Runs an actor action")
                 }
             }
 
-            await action(finalArgs);
+            const result = await action(finalArgs);
 
             // Record Success
             if (scenarioPath) {
                 const params = parseArgs(args);
                 const targetActor = params.actor || (actorName !== "system" ? actorName : null);
                 const postState = targetActor ? await captureActorSnapshot(scenarioPath, targetActor) : {};
-                recordHistory(scenarioPath, actorName, actionName, args, "success", preState, postState);
+
+                // Merge action result into postState
+                const finalPostState = { ...postState, ...(result || {}) };
+                recordSequence(scenarioPath, actorName, actionName, args, "success", preState, finalPostState);
             }
 
             console.log(`[SUCCESS] Done!`);
@@ -66,12 +69,12 @@ task("actor", "Runs an actor action")
                 const targetActor = params.actor || (actorName !== "system" ? actorName : null);
                 const postState = targetActor ? await captureActorSnapshot(scenarioPath, targetActor) : {};
 
-                recordHistory(scenarioPath, actorName, actionName, args, "failed", preState, postState, err.message);
+                recordSequence(scenarioPath, actorName, actionName, args, "failed", preState, postState, err.message);
             }
         }
     });
 
-function recordHistory(
+function recordSequence(
     scenarioPath: string,
     actorName: string,
     actionName: string,
@@ -85,8 +88,8 @@ function recordHistory(
         const scenario = loadScenario(scenarioPath);
         const params = parseArgs(args);
 
-        scenario.history = scenario.history || [];
-        scenario.history.push({
+        scenario.sequence = scenario.sequence || [];
+        scenario.sequence.push({
             timestamp: new Date().toISOString(),
             actor: actorName === "system" ? "system" : (params.actor || "Default"),
             action: actionName,
@@ -98,8 +101,8 @@ function recordHistory(
         } as any);
 
         saveScenario(scenarioPath, scenario);
-        console.log(`[INFO] Action recorded in scenario history (${status}).`);
+        console.log(`[INFO] Action recorded in scenario sequence (${status}).`);
     } catch (err: any) {
-        console.warn(`[WARNING] Failed to record history: ${err.message}`);
+        console.warn(`[WARNING] Failed to record sequence: ${err.message}`);
     }
 }

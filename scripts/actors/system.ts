@@ -1,7 +1,7 @@
 import { ethers } from "hardhat";
-import { parseArgs, log, loadScenario, saveScenario, Scenario, ActorData } from "./actor-utils";
+import { parseArgs, log, loadScenario, saveScenario, ActorData } from "./actor-utils";
 
-export const actions: Record<string, (args: string[]) => Promise<void>> = {
+export const actions: Record<string, (args: string[]) => Promise<any>> = {
     "create-actor": async (args: string[]) => {
         const params = parseArgs(args);
         const name = params.name;
@@ -41,5 +41,13 @@ export const actions: Record<string, (args: string[]) => Promise<void>> = {
         saveScenario(scenarioPath, scenario);
 
         log.success(`Actor ${name} created and funded!`);
+
+        return {
+            name,
+            address,
+            role,
+            funding: `${fundingAmount} ETH`,
+            txHash: tx.hash
+        };
     }
 };

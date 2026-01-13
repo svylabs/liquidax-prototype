@@ -18,7 +18,7 @@ task("scenario:init", "Initializes a new scenario JSON file")
             name,
             actors: [],
             parameters: {},
-            history: []
+            sequence: []
         };
 
         fs.writeFileSync(filePath, JSON.stringify(scenario, null, 2));

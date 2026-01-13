@@ -58,7 +58,7 @@ export interface ActorData {
     state: Record<string, any>;
 }
 
-export interface ActionEntry {
+export interface SequenceEntry {
     timestamp: string;
     actor: string;
     action: string;
@@ -73,7 +73,7 @@ export interface Scenario {
     name: string;
     actors: ActorData[];
     parameters: Record<string, any>;
-    history: ActionEntry[];
+    sequence: SequenceEntry[];
 }
 
 import { IERC20_ABI } from "../../test/abis";

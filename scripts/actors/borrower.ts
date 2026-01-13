@@ -18,7 +18,7 @@ import {
     DAI,
 } from "../../test/addresses";
 
-export const actions: Record<string, (args: string[]) => Promise<void>> = {
+export const actions: Record<string, (args: string[]) => Promise<any>> = {
     "open-vault": async (args: string[]) => {
         const params = parseArgs(args);
         const ethAmount = params.eth || "1.0";
@@ -88,7 +88,8 @@ export const actions: Record<string, (args: string[]) => Promise<void>> = {
 
         const dai = await ethers.getContractAt(IERC20_ABI, DAI, wallet);
         const balance = await dai.balanceOf(userAddr);
-        log.success(`New DAI Balance: ${ethers.formatEther(balance)} DAI`);
+        const formattedBalance = ethers.formatEther(balance);
+        log.success(`New DAI Balance: ${formattedBalance} DAI`);
 
         // Persistence
         if (scenarioPath && actorName) {
@@ -99,6 +100,14 @@ export const actions: Record<string, (args: string[]) => Promise<void>> = {
             });
             log.info(`Scenario ${scenarioPath} updated for actor ${actorName}.`);
         }
+
+        return {
+            cdpId,
+            ethDeposited: ethAmount,
+            daiBorrowed: daiAmount,
+            daiBalance: formattedBalance,
+            txHash: tx.hash
+        };
     },
     "check-balance": async (args: string[]) => {
         const params = parseArgs(args);
@@ -120,9 +129,17 @@ export const actions: Record<string, (args: string[]) => Promise<void>> = {
         const ethBal = await ethers.provider.getBalance(userAddr);
         const daiBal = await dai.balanceOf(userAddr);
 
+        const ethBalFormatted = ethers.formatEther(ethBal);
+        const daiBalFormatted = ethers.formatEther(daiBal);
+
         log.info(`Actor: ${actorName || "Default"}`);
         log.info(`Wallet: ${userAddr}`);
-        log.info(`ETH Balance: ${ethers.formatEther(ethBal)} ETH`);
-        log.info(`DAI Balance: ${ethers.formatEther(daiBal)} DAI`);
+        log.info(`ETH Balance: ${ethBalFormatted} ETH`);
+        log.info(`DAI Balance: ${daiBalFormatted} DAI`);
+
+        return {
+            ethBalance: ethBalFormatted,
+            daiBalance: daiBalFormatted
+        };
     }
 };
