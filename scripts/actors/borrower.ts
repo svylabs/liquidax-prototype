@@ -189,5 +189,42 @@ export const actions: Record<string, (args: string[]) => Promise<any>> = {
             protectionAddr,
             txHash: tx.hash
         };
+    },
+    "deposit-eth": async (args: string[]) => {
+        const params = parseArgs(args);
+        const actorName = params.actor;
+        const amount = params.amount;
+        const scenarioPath = params.scenario;
+
+        if (!actorName || !amount || !scenarioPath) {
+            throw new Error("Missing arguments: --actor <name> --amount <eth> --scenario <path>");
+        }
+
+        const scenario = loadScenario(scenarioPath);
+        const actor = getActor(scenario, actorName);
+        if (!actor) throw new Error(`Actor ${actorName} not found in scenario`);
+
+        const protectionAddr = actor.state.protectionAddr;
+        if (!protectionAddr) throw new Error(`Actor ${actorName} does not have a protection contract deployed`);
+
+        const wallet = await getWallet(actor.privateKey);
+
+        log.info(`Borrower ${actorName} depositing ${amount} ETH to Ghost Buffer (Protection: ${protectionAddr})...`);
+
+        const protection = await ethers.getContractAt([
+            "function deposit(address token, uint256 amount) external payable"
+        ], protectionAddr, wallet);
+
+        const depositAmount = ethers.parseEther(amount);
+        const tx = await protection.deposit(ethers.ZeroAddress, depositAmount, { value: depositAmount });
+        await tx.wait();
+
+        log.success(`Successfully deposited ${amount} ETH to Ghost Buffer`);
+
+        return {
+            protectionAddr,
+            amountSent: amount,
+            txHash: tx.hash
+        };
     }
 };

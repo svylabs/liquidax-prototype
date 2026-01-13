@@ -97,6 +97,18 @@ Transfers ownership of a Maker Vault to a `ProtectionContract`.
 npm run actor -- borrower protect-vault actor alice scenario scenario-alpha.json
 ```
 
+#### `deposit-eth`
+Deposits ETH into the ghost buffer of the actor's `ProtectionContract`.
+- **Args**:
+    - `actor`: (Required) Borrower name in scenario.
+    - `amount`: (Required) Amount of ETH to deposit.
+    - `scenario`: (Required) Path to scenario JSON.
+
+**Example**:
+```bash
+npm run actor -- borrower deposit-eth actor alice amount 50 scenario scenario-alpha.json
+```
+
 ---
 
 ## Bot Actor
@@ -118,11 +130,82 @@ Deploys a `ProtectionContract` for a specific borrower.
 npm run actor -- bot deploy-protection actor sentinel borrower alice ratio 250 scenario scenario-alpha.json
 ```
 
+#### `check-cr`
+Checks the current collateral ratio of a borrower's protected vault.
+- **Args**:
+    - `borrower`: (Required) Borrower name in scenario.
+    - `scenario`: (Required) Path to scenario JSON.
+
+**Example**:
+```bash
+npm run actor -- bot check-cr borrower alice scenario scenario-alpha.json
+```
+
+#### `topup`
+Triggers the `protect()` function on a borrower's `ProtectionContract` to top up collateral.
+- **Args**:
+    - `actor`: (Optional) Bot name in scenario to use for transaction.
+    - `borrower`: (Required) Borrower name in scenario.
+    - `scenario`: (Required) Path to scenario JSON.
+
+**Example**:
+```bash
+npm run actor -- bot topup actor sentinel borrower alice scenario scenario-alpha.json
+```
+
+#### `compute-topup`
+Calculates exactly how much ETH is needed to bring a vault back to its target CR, or how much ETH can be safely freed if it's over-collateralized.
+- **Args**:
+    - `borrower`: (Required) Borrower name in scenario.
+    - `scenario`: (Required) Path to scenario JSON.
+
+**Example**:
+```bash
+npm run actor -- bot compute-topup borrower alice scenario scenario-alpha.json
+```
+
+---
+
+## Oracle Actor
+
+Manipulates base protocol prices for simulation purposes.
+
+### Actions
+
+#### `update-price`
+Updates the ETH price in the Maker protocol.
+- **Args**:
+    - `price`: (Optional) Absolute price in USD.
+    - `drop`: (Optional) Percentage to drop the current price (e.g., `10`).
+    - `increase`: (Optional) Percentage to increase the current price.
+    - `scenario`: (Required) Path to scenario JSON.
+
+**Example**:
+```bash
+# Drop price by 10%
+npm run actor -- oracle update-price drop 10 scenario scenario-alpha.json
+```
+
 ---
 
 ## Third-party Underwriter Actor
 
-Provides liquidity for protection mechanisms. (Status: *Stub*)
+Provides liquidity for protection mechanisms.
+
+### Actions
+
+#### `deposit-eth`
+Deposits ETH into a borrower's ghost buffer.
+- **Args**:
+    - `actor`: (Optional) Underwriter name in scenario.
+    - `borrower`: (Required) Borrower name in scenario.
+    - `amount`: (Required) Amount of ETH to deposit.
+    - `scenario`: (Required) Path to scenario JSON.
+
+**Example**:
+```bash
+npm run actor -- underwriter deposit-eth actor lps borrower alice amount 100 scenario scenario-alpha.json
+```
 
 ---
 
