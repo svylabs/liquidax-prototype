@@ -141,5 +141,53 @@ export const actions: Record<string, (args: string[]) => Promise<any>> = {
             ethBalance: ethBalFormatted,
             daiBalance: daiBalFormatted
         };
+    },
+    "protect-vault": async (args: string[]) => {
+        const params = parseArgs(args);
+        const scenarioPath = params.scenario;
+        const actorName = params.actor;
+
+        if (!scenarioPath || !actorName) {
+            throw new Error("Missing actor name or scenario path: --actor <name> --scenario <path>");
+        }
+
+        const scenario = loadScenario(scenarioPath);
+        const actor = getActor(scenario, actorName);
+        if (!actor) throw new Error(`Actor ${actorName} not found in scenario`);
+
+        const cdpId = actor.state.cdpId;
+        const protectionAddr = actor.state.protectionAddr;
+
+        if (!cdpId || cdpId === "TBD") throw new Error("CDP ID not found in actor state");
+        if (!protectionAddr) throw new Error("Protection address not found in actor state. Deploy it first.");
+
+        const wallet = await getWallet(actor.privateKey);
+        const userAddr = await wallet.getAddress();
+
+        // Get DSProxy
+        const registry = await ethers.getContractAt(IPROXY_REGISTRY_ABI, PROXY_REGISTRY, wallet);
+        let proxyAddr = await registry.proxies(userAddr);
+        if (proxyAddr === ethers.ZeroAddress) throw new Error("DSProxy not found for borrower");
+
+        const proxy = await ethers.getContractAt(IDS_PROXY_ABI, proxyAddr, wallet);
+        const proxyActions = await ethers.getContractAt(IPROXY_ACTIONS_ABI, PROXY_ACTIONS, wallet);
+
+        log.info(`Transferring Vault ${cdpId} to ProtectionContract ${protectionAddr}...`);
+
+        const giveCalldata = proxyActions.interface.encodeFunctionData("give", [CDP_MANAGER, cdpId, protectionAddr]);
+        const tx = await proxy.execute(PROXY_ACTIONS, giveCalldata);
+        await tx.wait();
+
+        log.success(`Vault ${cdpId} protected! Ownership transferred to ${protectionAddr}`);
+
+        updateScenarioActor(scenarioPath, actorName, (a) => {
+            a.state.isProtected = true;
+        });
+
+        return {
+            cdpId,
+            protectionAddr,
+            txHash: tx.hash
+        };
     }
 };
