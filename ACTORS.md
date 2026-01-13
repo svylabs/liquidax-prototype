@@ -211,47 +211,76 @@ npm run actor -- underwriter deposit-eth actor lps borrower alice amount 100 sce
 
 ---
 
-## Full Protection Flow Walkthrough
+## Full Simulation Flow Walkthrough
 
-Follow these steps to test the entire vault protection lifecycle in a single scenario.
+Follow these steps to run a complete end-to-end simulation of the Liquidax protection lifecycle.
 
 ### 1. Initialize the Scenario
 ```bash
-npx hardhat scenario:init --name security-test
+npx hardhat scenario:init --name liquidax-demo
 ```
 
 ### 2. Create the Actors
-Create a bot and a borrower.
+Set up a bot, a borrower, and an underwriter.
 ```bash
 # Create the Sentinel Bot
-npm run actor -- system create-actor name sentinel role bot scenario scenario-security-test.json funding 10
+npm run actor -- system create-actor name sentinel role bot scenario scenario-liquidax-demo.json funding 10
 
 # Create the Borrower (Alice)
-npm run actor -- system create-actor name alice role borrower scenario scenario-security-test.json funding 20
+npm run actor -- system create-actor name alice role borrower scenario scenario-liquidax-demo.json funding 100
+
+# Create the Underwriter (LP)
+npm run actor -- system create-actor name lp role underwriter scenario scenario-liquidax-demo.json funding 100
 ```
 
-### 3. Open a Vault
-Alice opens a vault with collateral.
+### 3. Open a Protected Vault
+Alice opens a vault and transfers it to a protection contract.
 ```bash
-npm run actor -- borrower open-vault actor alice scenario scenario-security-test.json eth 10 dai 10000
+# Alice opens a vault (20 ETH collateral, 10,000 DAI debt)
+npm run actor -- borrower open-vault actor alice scenario scenario-liquidax-demo.json eth 20 dai 10000
+
+# Sentinel bot deploys protection with 250% target CR
+npm run actor -- bot deploy-protection actor sentinel borrower alice ratio 250 scenario scenario-liquidax-demo.json
+
+# Alice transfers vault ownership to the ProtectionContract
+npm run actor -- borrower protect-vault actor alice scenario scenario-liquidax-demo.json
 ```
 
-### 4. Deploy Protection
-The sentinel bot deploys a protection contract for Alice's new vault.
+### 4. Fund the Ghost Buffer
+The underwriter provides ETH to the protection contract's buffer.
 ```bash
-npm run actor -- bot deploy-protection actor sentinel borrower alice ratio 250 scenario scenario-security-test.json
+npm run actor -- underwriter deposit-eth actor lp borrower alice amount 50 scenario scenario-liquidax-demo.json
 ```
 
-### 5. Protect the Vault
-Alice transfers ownership of her vault to the `ProtectionContract`.
+### 5. Monitor and Simulate Market Crash
+Check CR, drop the price, and observe the sub-threshold state.
 ```bash
-npm run actor -- borrower protect-vault actor alice scenario scenario-security-test.json
+# Check current health (should be ~600% CR if ETH is $3k)
+npm run actor -- bot check-cr borrower alice scenario scenario-liquidax-demo.json
+
+# Simulate a 50% market krash
+npm run actor -- oracle update-price drop 50 scenario scenario-liquidax-demo.json
+
+# Check CR again (should be below the 250% target)
+npm run actor -- bot check-cr borrower alice scenario scenario-liquidax-demo.json
+
+# Compute exact ETH needed and potential freed ETH
+npm run actor -- bot compute-topup borrower alice scenario scenario-liquidax-demo.json
 ```
 
-### 6. Verify Results
-Check the scenario file to see the updated state and action sequence:
+### 6. Execute Protection (Top-up)
+The bot triggers the top-up using the ghost buffer funds.
 ```bash
-cat scenarios/scenario-security-test.json
+npm run actor -- bot topup actor sentinel borrower alice scenario scenario-liquidax-demo.json
+
+# Final health check
+npm run actor -- bot check-cr borrower alice scenario scenario-liquidax-demo.json
+```
+
+### 7. Review the Timeline
+The scenario file maintains a full audit log of all states and transactions.
+```bash
+cat scenarios/scenario-liquidax-demo.json
 ```
 
 ---
