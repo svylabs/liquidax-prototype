@@ -76,9 +76,24 @@ npm run actor -- borrower check-balance actor alice scenario scenario-alpha.json
 
 ---
 
-## Sentinel Bot Actor
+## Bot Actor
 
-Monitors vaults and triggers protection mechanisms. (Status: *Stub*)
+Monitors vaults and triggers protection mechanisms. (Status: *In Progress*)
+
+### Actions
+
+#### `deploy-protection`
+Deploys a `ProtectionContract` for a specific borrower.
+- **Args**:
+    - `borrower`: (Required) Borrower name in scenario.
+    - `ratio`: (Optional) Target collateral ratio (default: `200`).
+    - `bot`: (Optional) Bot name in scenario to use for deployment. Defaults to `actor` name or default wallet.
+    - `scenario`: (Required) Path to scenario JSON.
+
+**Example**:
+```bash
+npm run actor -- bot deploy-protection bot sentinel borrower alice ratio 250 scenario scenario-alpha.json
+```
 
 ---
 
@@ -88,21 +103,50 @@ Provides liquidity for protection mechanisms. (Status: *Stub*)
 
 ---
 
-## Sentinel Bot Actor
-
-Monitors vaults and triggers protection mechanisms. (Status: *Stub*)
-
-### Actions
-- *TBD*
-
 ---
 
-## Third-party Underwriter Actor
+## Full Protection Flow Walkthrough
 
-Provides liquidity for protection mechanisms. (Status: *Stub*)
+Follow these steps to test the entire vault protection lifecycle in a single scenario.
 
-### Actions
-- *TBD*
+### 1. Initialize the Scenario
+```bash
+npx hardhat scenario:init --name security-test
+```
+
+### 2. Create the Actors
+Create a bot and a borrower.
+```bash
+# Create the Sentinel Bot
+npm run actor -- system create-actor name sentinel role bot scenario scenario-security-test.json funding 10
+
+# Create the Borrower (Alice)
+npm run actor -- system create-actor name alice role borrower scenario scenario-security-test.json funding 20
+```
+
+### 3. Open a Vault
+Alice opens a vault with collateral.
+```bash
+npm run actor -- borrower open-vault actor alice scenario scenario-security-test.json eth 10 dai 10000
+```
+
+### 4. Deploy Protection
+The sentinel bot deploys a protection contract for Alice's new vault.
+```bash
+npm run actor -- bot deploy-protection bot sentinel borrower alice ratio 250 scenario scenario-security-test.json
+```
+
+### 5. Protect the Vault
+Alice transfers ownership of her vault to the `ProtectionContract`.
+```bash
+npm run actor -- borrower protect-vault actor alice scenario scenario-security-test.json
+```
+
+### 6. Verify Results
+Check the scenario file to see the updated state and action sequence:
+```bash
+cat scenarios/scenario-security-test.json
+```
 
 ---
 
