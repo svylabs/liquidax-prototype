@@ -236,7 +236,7 @@ export const actions: Record<string, (args: string[]) => Promise<any>> = {
         if (currentCR >= BigInt(targetRatio)) {
             const minCollateralValue = (BigInt(targetRatio) * totalDebtValue) / 100n;
             const excessValue = totalCollateralValue - minCollateralValue;
-            const ethToFreeWei = (excessValue * BigInt(1e18)) / priceRay;
+            const ethToFreeWei = excessValue / priceRay;
             const ethToFree = ethers.formatEther(ethToFreeWei);
 
             log.success("Vault is healthy. No top-up needed.");
@@ -250,15 +250,9 @@ export const actions: Record<string, (args: string[]) => Promise<any>> = {
 
         const neededCollateralValue = (BigInt(targetRatio) * totalDebtValue) / 100n;
         const valueToTopup = neededCollateralValue - totalCollateralValue;
-        const ethToTopupRay = (valueToTopup * BigInt(1e27)) / priceRay; // Result in WAD equivalent (18 decimals)
-        const ethToTopup = ethToTopupRay / BigInt(1e9); // Scale down from RAY to WAD if needed, but priceRay is RAY (27), value is RAY-ish?
 
-        // Let's be precise:
-        // priceRay is 1e27 (units USD/ETH)
-        // totalCollateralValue is ink * priceRay -> units are RAY
-        // totalDebtValue is art * rate -> units are RAY
-        // ethToTopup = valueToTopup / priceRay
-        const ethNeededWei = (valueToTopup * BigInt(1e18)) / priceRay;
+        // valueToTopup (RAY) / priceRay (RAY/ETH) = ETH (WAD)
+        const ethNeededWei = valueToTopup / priceRay;
         const ethNeeded = ethers.formatEther(ethNeededWei);
 
         log.info(`⚠️  Vault is UNDER-COLLATERALIZED!`);
