@@ -9,12 +9,12 @@
     "dotenv": "^17.2.3"
   },
   "scripts": {
-    "test": "hardhat test",
-    "test:aave": "hardhat test test/aave-borrow-test.ts",
-    "test:maker": "hardhat test test/maker-borrow-test.ts",
+    "test": "npx hardhat test",
+    "test:aave": "npx hardhat test test/aave-borrow-test.ts",
+    "test:maker": "npx hardhat test test/maker-borrow-test.ts",
     "localnet:prepare": "source .env && anvil --fork-url $MAINNET_RPC_URL --fork-block-number $FORK_BLOCK_NUMBER --chain-id 1337 --dump-state .anvil-state.json",
     "localnet:start": "source .env && anvil --fork-url $MAINNET_RPC_URL --fork-block-number $FORK_BLOCK_NUMBER --chain-id 1337 --load-state .anvil-state.json --dump-state .anvil-state.json",
-    "price:update": "hardhat price:update --network localnet",
-    "actor": "hardhat actor --network localnet"
+    "price:update": "npx hardhat price:update --network localnet",
+    "actor": "npx hardhat actor --network localnet"
   }
 }
