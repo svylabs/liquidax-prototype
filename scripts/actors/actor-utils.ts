@@ -16,29 +16,28 @@ export async function getWallet(privateKey?: string) {
 
 export function parseArgs(args: string[]) {
     const params: Record<string, string> = {};
-    for (let i = 0; i < args.length; i++) {
-        let key: string | undefined;
-        let value: string | undefined;
 
-        if (args[i].startsWith("--")) {
-            key = args[i].substring(2);
-            value = args[i + 1];
-            if (value && !value.startsWith("--")) {
-                params[key] = value;
-                i++;
-            } else {
-                params[key] = "true";
-            }
+    for (let i = 0; i < args.length; i++) {
+        const arg = args[i];
+
+        if (!arg.startsWith("--")) {
+            throw new Error(`Invalid argument format: '${arg}'. All arguments must start with '--' (e.g., --name value).`);
+        }
+
+        const key = arg.substring(2);
+        const value = args[i + 1];
+
+        // Ensure key is not empty
+        if (!key) {
+            throw new Error(`Invalid argument: '--'. Missing flag name.`);
+        }
+
+        if (value && !value.startsWith("--")) {
+            params[key] = value;
+            i++;
         } else {
-            // Try to treat as key-value pair if it's not a known flag format
-            key = args[i];
-            value = args[i + 1];
-            if (value) {
-                params[key] = value;
-                i++;
-            } else {
-                params[key] = "true";
-            }
+            // Boolean flag (or flag without value)
+            params[key] = "true";
         }
     }
     return params;
@@ -47,6 +46,7 @@ export function parseArgs(args: string[]) {
 export const log = {
     info: (msg: string) => console.log(`[INFO] ${msg}`),
     error: (msg: string) => console.error(`[ERROR] ${msg}`),
+    warn: (msg: string) => console.warn(`[WARNING] ${msg}`),
     success: (msg: string) => console.log(`[SUCCESS] ${msg}`),
 };
 
@@ -145,3 +145,37 @@ export function updateScenarioActor(scenarioPath: string, actorName: string, upd
     updateFn(actor);
     saveScenario(scenarioPath, scenario);
 }
+
+export function recordSequence(
+    scenarioPath: string,
+    actorName: string,
+    actionName: string,
+    args: string[],
+    status: string,
+    preState: any,
+    postState: any,
+    error?: string
+) {
+    try {
+        const scenario = loadScenario(scenarioPath);
+        const params = parseArgs(args);
+
+        scenario.sequence = scenario.sequence || [];
+        scenario.sequence.push({
+            timestamp: new Date().toISOString(),
+            actor: actorName === "system" ? "system" : (params.actor || "Default"),
+            action: actionName,
+            parameters: params,
+            status,
+            preState,
+            postState,
+            ...(error && { error })
+        } as any);
+
+        saveScenario(scenarioPath, scenario);
+        console.log(`[INFO] Action recorded in scenario sequence (${status}).`);
+    } catch (err: any) {
+        console.warn(`[WARNING] Failed to record sequence: ${err.message}`);
+    }
+}
+
