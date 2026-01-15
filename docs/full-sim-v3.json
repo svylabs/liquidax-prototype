@@ -1,0 +1,28 @@
+{
+  "name": "full-sim-v3",
+  "actors": [
+    {
+      "name": "alice",
+      "address": "0x9bcCC38Ea4ce07C41ae1790DE1Bbf68B41b893Ad",
+      "privateKey": "0xeb93406c768f6165514cb5fc14fba5268e1c822d9bf071505aa3497e28c0aea1",
+      "role": "borrower",
+      "state": {
+        "cdpId": "30420",
+        "ethDeposited": 20,
+        "daiBorrowed": 10000,
+        "protectionAddr": "0x85f8E651d5c3BA344db5bAfd4aD4bC2b4514A2E9",
+        "targetRatio": "200",
+        "isProtected": true
+      }
+    },
+    {
+      "name": "bob",
+      "address": "0x0b13Ada4D3C885269D5f5d5890B278de0420bf92",
+      "privateKey": "0x1bec22cc62faca32a07e880d7a72a043fefb4c42a517cc8c02f39e7de47749dc",
+      "role": "bot",
+      "state": {}
+    }
+  ],
+  "parameters": {},
+  "sequence": []
+}
