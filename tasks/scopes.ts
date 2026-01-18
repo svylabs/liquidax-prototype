@@ -13,6 +13,32 @@ const loanScope = scope("loan", "Manage MakerDAO Vaults and debt positions");
 const peglockScope = scope("peglock", "Manage individual vault protection (Sentinel infrastructure)");
 const bufferScope = scope("buffer", "Manage liquidity in the Ghost Buffer");
 const oracleScope = scope("oracle", "Manage market data and price feeds");
+const dataScope = scope("data", "Manage and analyze blockchain data");
+
+// --- Data Scope ---
+
+dataScope.task("sync", "Synchronize Maker Vault data to local SQLite")
+    .addOptionalParam("limit", "Limit number of CDPs to sync", "0")
+    .addOptionalParam("blocks", "Number of blocks to scan back for topups", "2000")
+    .setAction(async (taskArgs) => {
+        const { syncData } = require("../scripts/data/sync");
+        await syncData({
+            limit: taskArgs.limit !== "0" ? Number(taskArgs.limit) : undefined,
+            blocks: Number(taskArgs.blocks)
+        });
+    });
+
+dataScope.task("dump", "Dump synchronized Maker data from SQLite")
+    .setAction(async () => {
+        const { dumpData } = require("../scripts/data/dump");
+        await dumpData();
+    });
+
+dataScope.task("validate", "Validate synced SQLite data against blockchain state")
+    .setAction(async () => {
+        const { validateData } = require("../scripts/data/validate");
+        await validateData();
+    });
 
 // --- Actor Scope ---
 

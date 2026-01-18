@@ -4,6 +4,7 @@ export const IERC20_ABI = [
   "function approve(address,uint256) returns (bool)",
   "function transfer(address,uint256) returns (bool)",
   "function decimals() view returns (uint8)",
+  "event Transfer(address indexed from, address indexed to, uint256 value)"
 ];
 
 export const IWETH_ABI = [
@@ -49,6 +50,7 @@ export const ICDP_MANAGER_ABI = [
   "function ilks(uint256) view returns (bytes32)",
   "function urns(uint256) view returns (address)",
   "function owns(uint256) view returns (address)",
+  "function cdpi() view returns (uint256)",
 ];
 
 export const ISPOTTER_ABI = [

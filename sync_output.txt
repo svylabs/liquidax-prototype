@@ -1,0 +1,20 @@
+WARNING: You are currently using Node.js v23.6.1, which is not supported by Hardhat. This can lead to unexpected behavior. See https://v2.hardhat.org/nodejs-versions
+
+
+[dotenv@17.2.3] injecting env (3) from .env -- tip: 🛠️  run anywhere with `dotenvx run -- yourcommand`
+[dotenv@17.2.3] injecting env (0) from .env -- tip: 🔑 add access controls to secrets: https://dotenvx.com/ops
+Current block: 24185861
+Total CDPs: 32011, Syncing first 5
+Scanning for topups (WETH transfers to ETH-A Join) from block 24185761 to 24185861...
+An unexpected error occurred:
+
+ProviderError: Fork Error: Transport(HttpError(HttpError { status: 400, body: "{\"jsonrpc\":\"2.0\",\"id\":130,\"error\":{\"code\":-32600,\"message\":\"Under the Free tier plan, you can make eth_getLogs requests with up to a 10 block range. Based on your parameters, this block range should work: [0x1710ba1, 0x1710baa]. Upgrade to PAYG for expanded block range.\"}}" }))
+    at HttpProvider.request (/Users/sg/Documents/workspace/svylabs/liquidax-prototype/node_modules/hardhat/src/internal/core/providers/http.ts:116:21)
+    at processTicksAndRejections (node:internal/process/task_queues:105:5)
+    at async HardhatEthersProvider.getLogs (/Users/sg/Documents/workspace/svylabs/liquidax-prototype/node_modules/@nomicfoundation/hardhat-ethers/src/internal/hardhat-ethers-provider.ts:356:18)
+    at async Proxy.queryFilter (/Users/sg/Documents/workspace/svylabs/liquidax-prototype/node_modules/ethers/src.ts/contract/contract.ts:945:17)
+    at async syncData (/Users/sg/Documents/workspace/svylabs/liquidax-prototype/scripts/data/sync.ts:97:18)
+    at async SimpleTaskDefinition.action (/Users/sg/Documents/workspace/svylabs/liquidax-prototype/tasks/scopes.ts:25:9)
+    at async Environment._runTaskDefinition (/Users/sg/Documents/workspace/svylabs/liquidax-prototype/node_modules/hardhat/src/internal/core/runtime-environment.ts:351:14)
+    at async Environment.run (/Users/sg/Documents/workspace/svylabs/liquidax-prototype/node_modules/hardhat/src/internal/core/runtime-environment.ts:184:14)
+    at async main (/Users/sg/Documents/workspace/svylabs/liquidax-prototype/node_modules/hardhat/src/internal/cli/cli.ts:325:7)

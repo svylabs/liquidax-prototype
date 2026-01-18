@@ -2,10 +2,12 @@
   "name": "hardhat-project",
   "devDependencies": {
     "@nomicfoundation/hardhat-toolbox": "^5.0.0",
+    "@types/better-sqlite3": "^7.6.13",
     "hardhat": "^2.28.2"
   },
   "dependencies": {
     "@openzeppelin/contracts": "^5.4.0",
+    "better-sqlite3": "^12.6.0",
     "dotenv": "^17.2.3"
   },
   "scripts": {
@@ -15,6 +17,8 @@
     "localnet:prepare": "source .env && anvil --fork-url $MAINNET_RPC_URL --fork-block-number $FORK_BLOCK_NUMBER --chain-id 1337 --dump-state .anvil-state.json",
     "localnet:start": "source .env && anvil --fork-url $MAINNET_RPC_URL --fork-block-number $FORK_BLOCK_NUMBER --chain-id 1337 --load-state .anvil-state.json --dump-state .anvil-state.json",
     "price:update": "npx hardhat price:update --network localnet",
-    "actor": "npx hardhat actor --network localnet"
+    "actor": "npx hardhat actor --network localnet",
+    "data:sync": "npx hardhat data sync --network localnet",
+    "data:dump": "npx hardhat data dump --network localnet"
   }
 }
