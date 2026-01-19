@@ -140,4 +140,83 @@ describe("UnderwriterPool", function () {
             await expect(pool.connect(user1).withdraw(ethers.parseEther("10"))).to.not.be.reverted;
         });
     });
+
+    describe("Instant Liquidity", function () {
+        const baseRate = ethers.parseEther("0.1");
+        const durationRate = ethers.parseEther("0.1"); // per day
+        const collateralRate = 100; // 1% (basis points)
+
+        beforeEach(async function () {
+            await pool.connect(manager).setPricingParams(baseRate, durationRate, collateralRate);
+            await pool.connect(user1).deposit({ value: ethers.parseEther("20") });
+        });
+
+        it("Should calculate price correctly", async function () {
+            const amount = ethers.parseEther("10");
+            const duration = 86400; // 1 day
+
+            // Expected = 0.1 (base) + (0.1 * 1 / 1) (duration) + (10 * 100 / 10000) (collateral)
+            // = 0.1 + 0.1 + 0.1 = 0.3 ETH
+            const price = await pool.getPrice(amount, duration);
+            expect(price).to.equal(ethers.parseEther("0.3"));
+        });
+
+        it("Should allow borrower to buy instant protection", async function () {
+            const amount = ethers.parseEther("10");
+            const duration = 86400;
+            const price = await pool.getPrice(amount, duration);
+
+            const tx = await pool.connect(borrower).buyProtection(amount, duration, { value: price });
+            const receipt = await tx.wait();
+
+            // Find Deployed event
+            const event = receipt!.logs.find((log: any) => {
+                try {
+                    return pool.interface.parseLog(log)?.name === 'Deployed';
+                } catch (e) {
+                    return false;
+                }
+            });
+            const bufferAddr = pool.interface.parseLog(event as any)!.args[0];
+
+            const ghostBufferContract = await ethers.getContractAt("GhostBuffer", bufferAddr);
+            expect(await ghostBufferContract.isActivated()).to.be.true;
+            expect(await ghostBufferContract.totalCollateral()).to.equal(amount);
+            expect(await pool.deployedFunds()).to.equal(amount);
+            expect(await pool.totalAssets()).to.equal(ethers.parseEther("20.3")); // 20 (user1) + 0.3 (premium)
+        });
+
+        it("Should refund excess payment", async function () {
+            const amount = ethers.parseEther("10");
+            const duration = 86400;
+            const price = await pool.getPrice(amount, duration);
+
+            const initialBalance = await ethers.provider.getBalance(borrower.address);
+            const tx = await pool.connect(borrower).buyProtection(amount, duration, { value: price + ethers.parseEther("1") });
+            const receipt = await tx.wait();
+            const gasUsed = receipt!.gasUsed * receipt!.gasPrice;
+
+            const finalBalance = await ethers.provider.getBalance(borrower.address);
+            // Should only be down 'price' + 'gasUsed'
+            expect(finalBalance).to.equal(initialBalance - price - gasUsed);
+        });
+
+        it("Should fail if insufficient premium is sent", async function () {
+            const amount = ethers.parseEther("10");
+            const duration = 86400;
+            const price = await pool.getPrice(amount, duration);
+
+            await expect(pool.connect(borrower).buyProtection(amount, duration, { value: price - 1n }))
+                .to.be.revertedWith("Insufficient premium");
+        });
+
+        it("Should fail if pool lacks liquidity", async function () {
+            const amount = ethers.parseEther("25"); // Pool only has 20
+            const duration = 86400;
+            const price = await pool.getPrice(amount, duration);
+
+            await expect(pool.connect(borrower).buyProtection(amount, duration, { value: price }))
+                .to.be.revertedWith("Insufficient pool liquidity");
+        });
+    });
 });

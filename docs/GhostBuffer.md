@@ -2,6 +2,9 @@
 
 `GhostBuffer` is a liquidation protection contract designed to be funded by multiple underwriters or self-funded by the borrower. It employs a "Fill or Kill" strategy to ensure that protection is only activated when sufficient collateral is committed within a specified timeframe.
 
+> [!NOTE]
+> For a detailed comparison of the two pricing and funding models (Manual vs. Instant), see [Liquidation Protection Models](file:///Users/sg/Documents/workspace/svylabs/liquidax-prototype/docs/Liquidation-Protection-Models.md).
+
 ## Key Features
 
 - **Per-Loan Protection**: Each `GhostBuffer` instance is dedicated to a specific loan (identified by its owner or a unique ID).
