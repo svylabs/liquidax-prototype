@@ -60,3 +60,23 @@ export const IVAT_ABI = [
   "function ilks(bytes32) view returns (uint256 Art, uint256 rate, uint256 spot, uint256 line, uint256 dust)",
   "function urns(bytes32, address) view returns (uint256 ink, uint256 art)",
 ];
+
+export const IMORPHO_ABI = [
+  "function supplyCollateral((address,address,address,address,uint256) marketParams,uint256 assets,address onBehalf,bytes data) external",
+  "function position(bytes32 id, address user) view returns (uint256 supplyShares, uint256 borrowShares, uint256 collateral)",
+  "function market(bytes32 id) view returns (uint128 totalSupplyAssets, uint128 totalSupplyShares, uint128 totalBorrowAssets, uint128 totalBorrowShares, uint128 lastUpdate, uint128 fee)",
+];
+
+export const IMORPHO_ORACLE_ABI = [
+  "function price() view returns (uint256)",
+];
+
+export const ICOMET_ABI = [
+  "function supplyTo(address dst, address asset, uint256 amount) external",
+  "function userBasic(address account) view returns (int104 principal, uint64 lastAccrualTime)",
+  "function userCollateral(address account, address asset) view returns (uint128 balance, uint128 lastInternalBalance)",
+  "function isLiquidatable(address account) view returns (bool)",
+  "function getAssetInfoBySymbol(string calldata symbol) view returns (address asset, address priceFeed, uint64 scale, uint64 borrowCollateralFactor, uint64 liquidateCollateralFactor, uint64 reserveFactor, uint256 supplyCap)",
+  "function getPrice(address priceFeed) view returns (uint256)",
+  "function baseTokenPriceFeed() view returns (address)",
+];
