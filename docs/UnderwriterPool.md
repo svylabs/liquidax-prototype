@@ -13,6 +13,9 @@ The `UnderwriterPool` is a smart contract that enables collective underwriting f
 - **Automated Deployment**: In Instant Liquidity mode, the pool automatically deploys and funds a new `GhostBuffer` for the borrower.
 - **Value-per-Share Distribution**: All premiums (whether from manual selection or instant sales) accrue to the pool, increasing the share price for all stakers.
 
+> [!TIP]
+> To understand how these features are split between on-chain logic and frontend features, see [Protocol vs UI/UX](file:///Users/sg/Documents/workspace/svylabs/liquidax-prototype/docs/Protocol-vs-UI-UX.md).
+
 ## Lifecycle
 
 1. **Staking**: Users deposit ETH, receiving shares based on the current `totalAssets / totalShares` ratio.
