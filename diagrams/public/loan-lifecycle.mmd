@@ -1,0 +1,97 @@
+stateDiagram-v2
+    direction LR
+
+    [*] --> LoanOpened
+
+    LoanOpened --> ProtectionContractCreated
+    ProtectionContractCreated --> VaultDelegated
+    VaultDelegated --> GhostBufferConfigured
+
+    GhostBufferConfigured --> FundingModeSelected
+
+    state FundingModeSelected {
+        [*] --> InstantSelected
+        [*] --> FillOrKillSelected
+    }
+
+    %% Funding paths
+    InstantSelected --> Active
+
+    FillOrKillSelected --> PendingFill
+    PendingFill --> Active: minBuffer reached in time
+    PendingFill --> Killed: fillWindow ends (minBuffer not met)
+    Killed --> TerminalKilled
+    TerminalKilled --> [*]
+
+    note right of TerminalKilled
+      Fill-or-Kill canceled
+      - Underwriters withdraw committed capital
+      - Borrower withdraws premium
+    end note
+
+    %% Active monitoring / trigger
+    Active --> Monitoring
+    Monitoring --> Triggered: HF <= triggerHF
+    Monitoring --> Expired: duration ends
+
+    state Triggered {
+        [*] --> InjectAll
+        [*] --> InjectIterative
+        InjectAll --> PostTriggerMonitoring
+        InjectIterative --> PostTriggerMonitoring: repeat until targetHF met\nor buffer depleted
+    }
+
+    PostTriggerMonitoring --> Monitoring
+
+    %% Liquidation can occur while active
+    Monitoring --> Liquidated
+    Triggered --> Liquidated
+    PostTriggerMonitoring --> Liquidated
+
+    %% Expiry settlement branches
+    Expired --> SettleNoLiquidation
+    Expired --> BorrowerMustRestoreHF
+
+    SettleNoLiquidation --> TerminalNoLiquidation
+    TerminalNoLiquidation --> [*]
+
+    note right of TerminalNoLiquidation
+      Case A: No liquidation event
+      - Underwriters receive time-weighted premium
+      - Underwriters withdraw full principal (no loss)
+    end note
+
+    BorrowerMustRestoreHF --> BorrowerRestoredHF: borrower improves HF
+    BorrowerRestoredHF --> TerminalRestored
+    TerminalRestored --> [*]
+
+    note right of TerminalRestored
+      Case B1: No liquidation, borrower restores HF at expiry
+      - Underwriters receive premium
+      - Underwriters withdraw full principal
+    end note
+
+    BorrowerMustRestoreHF --> ResolutionInitiated: borrower does not restore HF
+    ResolutionInitiated --> ResolutionWaterfall
+    ResolutionWaterfall --> TerminalResolution
+    TerminalResolution --> [*]
+
+    note right of TerminalResolution
+      Case B2: Expiry resolution (\"foreclosure\" path)
+      Waterfall:
+      1) Creditors: collateral + penalty (pro-rata)
+      2) Underwriters: principal + penalty share (pro-rata)
+      3) Borrower: remainder (net penalty)
+    end note
+
+    %% Liquidation settlement
+    Liquidated --> SettleLiquidation
+    SettleLiquidation --> TerminalLiquidation
+    TerminalLiquidation --> [*]
+
+    note right of TerminalLiquidation
+      Case C: Liquidation occurs
+      - Underwriters keep earned time-weighted premium
+      - Unearned/unused premium refunded to borrower
+      - Underwriters lose deployed buffer collateral
+    end note

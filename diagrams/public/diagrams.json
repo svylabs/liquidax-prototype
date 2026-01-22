@@ -1,0 +1,17 @@
+[
+    {
+        "id": "manual-underwriting",
+        "title": "Manual Underwriting (Borrower-Priced)",
+        "file": "manual-underwriting.mmd"
+    },
+    {
+        "id": "instant-liquidity",
+        "title": "Instant Liquidity (Pool-Priced)",
+        "file": "instant-liquidity.mmd"
+    },
+    {
+        "id": "loan-lifecycle",
+        "title": "Loan Lifecycle State Machine",
+        "file": "loan-lifecycle.mmd"
+    }
+]

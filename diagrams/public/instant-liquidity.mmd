@@ -1,0 +1,13 @@
+sequenceDiagram
+    participant B as Borrower
+    participant UP as UnderwriterPool Contract
+    participant GB as New GhostBuffer
+    
+    Note over UP: Manager sets PricingParams
+    B->>UP: getPrice(Amount A, Duration D)
+    UP-->>B: Premium P
+    B->>UP: buyProtection(Amount A, Duration D) + Premium P
+    UP->>GB: Deploy & Fund (Amount A)
+    Note over GB: Status: ACTIVATED (Instant)
+    UP-->>UP: Premium P added to Pool Assets
+    Note right of UP: Share price increases for stakers
