@@ -200,6 +200,12 @@ At expiry:
 * Borrower must restore vault HF using their own capital.
 * If borrower fails, contributors may initiate expiry resolution funding to recover capital.
 
+Resolution Execution Paths:
+
+1. **Direct Capital Raise:** Underwriters or third-party creditors supply capital to stabilize or unwind the vault.
+
+2. **Flash Loan Resolution:** A flash loan can be used to temporarily supply capital, unwind the vault, and atomically recover collateral within a single transaction. This enables permissionless, capital-efficient resolution without requiring long-term capital commitment from resolvers.
+
 **Resolution Waterfall:**
 
 1. Creditors receive collateral plus penalty pro-rata.
