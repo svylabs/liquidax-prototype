@@ -13,6 +13,9 @@ const loanScope = scope("loan", "Manage MakerDAO Vaults and debt positions");
 const peglockScope = scope("peglock", "Manage individual vault protection (Sentinel infrastructure)");
 const bufferScope = scope("buffer", "Manage liquidity in the Ghost Buffer");
 const oracleScope = scope("oracle", "Manage market data and price feeds");
+const morphoScope = scope("morpho", "Manage Morpho Blue positions and protection");
+const aaveScope = scope("aave", "Manage Aave V3 positions and protection");
+const compoundScope = scope("compound", "Manage Compound III positions and protection");
 
 // --- Actor Scope ---
 
@@ -104,4 +107,115 @@ oracleScope.task("update", "Simulate market price changes")
     .addOptionalParam("scenario", "Path to scenario JSON file (for recording)")
     .setAction(async (taskArgs) => {
         await updatePrice(taskArgs);
+    });
+
+// --- Morpho Scope ---
+
+morphoScope.task("open", "Open a new Morpho Blue position")
+    .addParam("actor", "Borrower name")
+    .addOptionalParam("collateral", "cbETH amount", "10")
+    .addOptionalParam("debt", "USDC amount", "20000")
+    .addParam("scenario", "Scenario path")
+    .setAction(async (taskArgs) => {
+        const { openMorphoPosition } = require("../scripts/actors/morpho-sim");
+        await openMorphoPosition(taskArgs);
+    });
+
+morphoScope.task("introspect", "Check Morpho position health")
+    .addParam("borrower", "Borrower name")
+    .addParam("scenario", "Scenario path")
+    .setAction(async (taskArgs) => {
+        const { introspectMorphoLoan } = require("../scripts/actors/morpho-sim");
+        await introspectMorphoLoan(taskArgs);
+    });
+
+morphoScope.task("deploy", "Deploy Morpho protection contract")
+    .addParam("borrower", "Borrower name")
+    .addOptionalParam("targetHf", "Target Health Factor", "1.1")
+    .addParam("scenario", "Scenario path")
+    .setAction(async (taskArgs) => {
+        const { deployMorphoProtection } = require("../scripts/actors/morpho-sim");
+        await deployMorphoProtection(taskArgs);
+    });
+
+morphoScope.task("execute", "Execute Morpho protection (rescue)")
+    .addParam("borrower", "Borrower name")
+    .addParam("scenario", "Scenario path")
+    .setAction(async (taskArgs) => {
+        const { topupMorpho } = require("../scripts/actors/morpho-sim");
+        await topupMorpho(taskArgs);
+    });
+
+// --- Aave Scope ---
+
+aaveScope.task("open", "Open a new Aave V3 position")
+    .addParam("actor", "Borrower name")
+    .addOptionalParam("collateral", "WETH amount", "10")
+    .addOptionalParam("debt", "Debt amount (simulated)", "15000")
+    .addParam("scenario", "Scenario path")
+    .setAction(async (taskArgs) => {
+        const { openAavePosition } = require("../scripts/actors/aave-sim");
+        await openAavePosition(taskArgs);
+    });
+
+aaveScope.task("introspect", "Check Aave position health")
+    .addParam("borrower", "Borrower name")
+    .addParam("scenario", "Scenario path")
+    .setAction(async (taskArgs) => {
+        const { introspectAaveLoan } = require("../scripts/actors/aave-sim");
+        await introspectAaveLoan(taskArgs);
+    });
+
+aaveScope.task("deploy", "Deploy Aave protection contract")
+    .addParam("borrower", "Borrower name")
+    .addOptionalParam("targetHf", "Target Health Factor", "1.2")
+    .addParam("scenario", "Scenario path")
+    .setAction(async (taskArgs) => {
+        const { deployAaveProtection } = require("../scripts/actors/aave-sim");
+        await deployAaveProtection(taskArgs);
+    });
+
+aaveScope.task("execute", "Execute Aave protection (rescue)")
+    .addParam("borrower", "Borrower name")
+    .addParam("scenario", "Scenario path")
+    .setAction(async (taskArgs) => {
+        const { topupAave } = require("../scripts/actors/aave-sim");
+        await topupAave(taskArgs);
+    });
+
+// --- Compound Scope ---
+
+compoundScope.task("open", "Open a new Compound III position")
+    .addParam("actor", "Borrower name")
+    .addOptionalParam("collateral", "WETH amount", "10")
+    .addOptionalParam("debt", "Debt amount (simulated)", "15000")
+    .addParam("scenario", "Scenario path")
+    .setAction(async (taskArgs) => {
+        const { openCompoundPosition } = require("../scripts/actors/compound-sim");
+        await openCompoundPosition(taskArgs);
+    });
+
+compoundScope.task("introspect", "Check Compound position health")
+    .addParam("borrower", "Borrower name")
+    .addParam("scenario", "Scenario path")
+    .setAction(async (taskArgs) => {
+        const { introspectCompoundLoan } = require("../scripts/actors/compound-sim");
+        await introspectCompoundLoan(taskArgs);
+    });
+
+compoundScope.task("deploy", "Deploy Compound protection contract")
+    .addParam("borrower", "Borrower name")
+    .addOptionalParam("targetHf", "Target Health Factor", "1.1")
+    .addParam("scenario", "Scenario path")
+    .setAction(async (taskArgs) => {
+        const { deployCompoundProtection } = require("../scripts/actors/compound-sim");
+        await deployCompoundProtection(taskArgs);
+    });
+
+compoundScope.task("execute", "Execute Compound protection (rescue)")
+    .addParam("borrower", "Borrower name")
+    .addParam("scenario", "Scenario path")
+    .setAction(async (taskArgs) => {
+        const { topupCompound } = require("../scripts/actors/compound-sim");
+        await topupCompound(taskArgs);
     });

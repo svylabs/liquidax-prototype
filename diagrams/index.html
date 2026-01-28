@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GBFR | Protocol Diagrams</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;700&display=swap"
+        rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/svg-pan-zoom@3.6.1/dist/svg-pan-zoom.min.js"></script>
+    <style>
+        :root {
+            --bg-color: #030712;
+            --text-primary: #f9fafb;
+            --text-secondary: #9ca3af;
+            --accent: #6366f1;
+            --accent-glow: rgba(99, 102, 241, 0.3);
+            --card-bg: rgba(31, 41, 55, 0.5);
+            --card-border: rgba(255, 255, 255, 0.1);
+            --glass-blur: blur(12px);
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-primary);
+            line-height: 1.6;
+            overflow-x: hidden;
+            background-image:
+                radial-gradient(circle at 50% -20%, var(--accent-glow), transparent 40%),
+                radial-gradient(circle at 0% 100%, rgba(16, 185, 129, 0.05), transparent 30%);
+            min-height: 100vh;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 40px 20px;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+
+        header {
+            text-align: center;
+            margin-bottom: 20px;
+        }
+
+        h1 {
+            font-family: 'Outfit', sans-serif;
+            font-size: 2.5rem;
+            font-weight: 700;
+            margin-bottom: 12px;
+            letter-spacing: -0.02em;
+            background: linear-gradient(135deg, #fff 0%, #a5b4fc 100%);
+            -webkit-background-clip: text;
+            background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        p.subtitle {
+            color: var(--text-secondary);
+            font-size: 1.1rem;
+        }
+
+        .controls {
+            display: flex;
+            justify-content: center;
+            gap: 16px;
+            margin-bottom: 24px;
+        }
+
+        select {
+            background: var(--card-bg);
+            border: 1px solid var(--card-border);
+            color: var(--text-primary);
+            padding: 12px 24px;
+            border-radius: 12px;
+            font-size: 1rem;
+            font-family: inherit;
+            cursor: pointer;
+            backdrop-filter: var(--glass-blur);
+            transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            min-width: 350px;
+        }
+
+        select:hover {
+            border-color: var(--accent);
+            box-shadow: 0 0 20px var(--accent-glow);
+        }
+
+        select:focus {
+            outline: none;
+            border-color: var(--accent);
+        }
+
+        #viewer {
+            background: var(--card-bg);
+            border: 1px solid var(--card-border);
+            border-radius: 24px;
+            flex-grow: 1;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            backdrop-filter: var(--glass-blur);
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+            position: relative;
+            overflow: hidden;
+            /* Important for pan-zoom */
+            cursor: grab;
+        }
+
+        #viewer:active {
+            cursor: grabbing;
+        }
+
+        .mermaid {
+            width: 100%;
+            height: 100%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .mermaid svg {
+            width: 100% !important;
+            height: 100% !important;
+            max-width: none !important;
+        }
+
+        /* Loading state */
+        .loader {
+            width: 48px;
+            height: 48px;
+            border: 5px solid rgba(255, 255, 255, 0.1);
+            border-bottom-color: var(--accent);
+            border-radius: 50%;
+            display: inline-block;
+            box-sizing: border-box;
+            animation: rotation 1s linear infinite;
+        }
+
+        @keyframes rotation {
+            0% {
+                transform: rotate(0deg);
+            }
+
+            100% {
+                transform: rotate(360deg);
+            }
+        }
+
+        .error-message {
+            color: #ef4444;
+            text-align: center;
+            font-weight: 500;
+        }
+
+        footer {
+            margin-top: 20px;
+            padding-bottom: 20px;
+            text-align: center;
+            color: var(--text-secondary);
+            font-size: 0.875rem;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="container">
+        <header>
+            <h1>GBFR | Protocol Diagrams</h1>
+            <p class="subtitle">Just-in-Time Liquidation Protection Visualization</p>
+        </header>
+
+        <div class="controls">
+            <select id="diagram-select">
+                <option value="" disabled selected>Select a diagram...</option>
+            </select>
+        </div>
+
+        <div id="viewer">
+            <div id="mermaid-root" class="mermaid"></div>
+        </div>
+
+        <footer>
+            &copy; 2026 SVY Labs. Built for GBFR Protocol. Use mouse wheel to zoom, drag to pan.
+        </footer>
+    </div>
+
+    <script>
+        let panZoomInstance = null;
+
+        mermaid.initialize({
+            startOnLoad: false,
+            theme: 'dark',
+            securityLevel: 'loose',
+            themeVariables: {
+                primaryColor: '#6366f1',
+                primaryTextColor: '#fff',
+                primaryBorderColor: '#6366f1',
+                lineColor: '#9ca3af',
+                secondaryColor: '#1f2937',
+                tertiaryColor: '#111827'
+            }
+        });
+
+        const select = document.getElementById('diagram-select');
+        const viewer = document.getElementById('viewer');
+        const mermaidRoot = document.getElementById('mermaid-root');
+
+        async function init() {
+            try {
+                const response = await fetch('public/diagrams.json');
+                const diagrams = await response.json();
+
+                diagrams.forEach(diag => {
+                    const option = document.createElement('option');
+                    option.value = diag.file;
+                    option.textContent = diag.title;
+                    select.appendChild(option);
+                });
+            } catch (err) {
+                console.error('Failed to load diagrams list:', err);
+                mermaidRoot.innerHTML = '<p class="error-message">Failed to load diagrams list. Ensure the file is served correctly.</p>';
+            }
+        }
+
+        select.addEventListener('change', async (e) => {
+            const file = e.target.value;
+            if (!file) return;
+
+            // Kill previous instance
+            if (panZoomInstance) {
+                panZoomInstance.destroy();
+                panZoomInstance = null;
+            }
+
+            // Show loader
+            mermaidRoot.innerHTML = '<div class="loader"></div>';
+
+            try {
+                const response = await fetch(`public/${file}`);
+                const code = await response.text();
+
+                // Clear and render
+                mermaidRoot.removeAttribute('data-processed');
+                mermaidRoot.innerHTML = code;
+
+                await mermaid.run({
+                    nodes: [mermaidRoot]
+                });
+
+                // Initialize pan-zoom on the generated SVG
+                const svg = mermaidRoot.querySelector('svg');
+                if (svg) {
+                    svg.style.width = '100%';
+                    svg.style.height = '100%';
+
+                    panZoomInstance = svgPanZoom(svg, {
+                        zoomEnabled: true,
+                        controlIconsEnabled: true,
+                        fit: true,
+                        center: true,
+                        minZoom: 0.1,
+                        maxZoom: 10
+                    });
+
+                    // Trigger a resize to ensure it fits
+                    panZoomInstance.resize();
+                    panZoomInstance.fit();
+                    panZoomInstance.center();
+                }
+
+            } catch (err) {
+                console.error('Failed to render diagram:', err);
+                mermaidRoot.innerHTML = '<p class="error-message">Failed to load or render diagram.</p>';
+            }
+        });
+
+        init();
+    </script>
+</body>
+
+</html>

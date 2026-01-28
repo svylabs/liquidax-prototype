@@ -1,0 +1,16 @@
+sequenceDiagram
+    participant B as Borrower
+    participant GB as GhostBuffer Contract
+    participant U as Underwriters (e.g., Pool Manager)
+    
+    B->>GB: Deploy with (Premium X, MinBuffer Y, Duration Z)
+    Note over GB: Status: Pending
+    U->>GB: Analyze risk & Deposit collateral
+    alt Threshold reached within Duration
+        Note over GB: Status: ACTIVATED
+        GB-->>U: Claimable Premium
+    else Deadline passed & Threshold NOT reached
+        Note over GB: Status: KILLED
+        U->>GB: Withdraw collateral
+        B->>GB: Withdraw premium
+    end
