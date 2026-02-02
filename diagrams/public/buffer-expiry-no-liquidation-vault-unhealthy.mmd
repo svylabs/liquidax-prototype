@@ -1,0 +1,64 @@
+sequenceDiagram
+    title Buffer Expiry — Case B2 (Borrower Fails to Restore, Resolution Initiated)
+    autonumber
+
+    participant Caller as Anyone/Guardian
+    participant PC as Protection Contract
+    participant Lend as Lending Protocol
+    participant Borrower as Borrower
+    participant Pool as Underwriter Reserve Pool
+    participant Acc as Accounting
+    participant Resolver as Resolver/Creditor
+    participant FL as Flash Lender (optional)
+
+    Caller->>PC: finalizeAtExpiry(bufferId)
+    PC->>Lend: readVaultHealth(vaultId)
+    Lend-->>PC: HF < minHF (unhealthy at expiry)
+
+    PC-->>Borrower: requestRestoreHF(deadline)
+    Borrower-->>PC: no action / fails deadline
+
+    Caller->>PC: initiateResolution(bufferId)
+    PC->>Acc: lockSettlementState(bufferId)
+    PC->>Acc: finalizePremium(bufferId)\n(earned premium fixed at expiry)
+    Acc-->>PC: premiumFinalized
+
+    alt Resolution Path 1: Direct Capital Raise / Third-Party Repay
+        Resolver->>PC: provideCapital(repayAmount)\n(own funds)
+        PC->>Lend: repayDebt(repayAmount)
+        Lend-->>PC: debt reduced / position stabilized
+
+        PC->>Lend: unwindOrCloseVault()\n(withdraw collateral)
+        Lend-->>PC: collateral returned
+
+        PC->>Acc: computeWaterfall()\ncreditors, underwriters, borrower
+        Acc-->>PC: allocations
+
+        PC-->>Resolver: payout(creditorShare + penalty)
+        PC-->>Pool: payout(underwriterPrincipal + penaltyShare)
+        Pool->>Acc: freeLiquidity += principalReturned
+        PC-->>Borrower: payout(remainder)
+
+        PC-->>Caller: resolutionComplete
+
+    else Resolution Path 2: Flash Loan Resolution (Atomic)
+        Resolver->>FL: flashBorrow(repayAmount)
+        FL-->>Resolver: funds (must return same tx)
+
+        Resolver->>PC: callAtomicResolution(repayAmount)
+        PC->>Lend: repayDebt(repayAmount)
+        PC->>Lend: unwindOrCloseVault()\nwithdraw collateral
+        Lend-->>PC: collateral returned
+
+        PC->>Acc: computeWaterfall()
+        Acc-->>PC: allocations
+
+        PC-->>Resolver: take(creditorShare + penalty)\n(out of collateral)
+        Resolver-->>FL: repayFlashLoan(repayAmount + fee)
+
+        PC-->>Pool: payout(underwriterPrincipal + penaltyShare)
+        Pool->>Acc: freeLiquidity += principalReturned
+        PC-->>Borrower: payout(remainder)
+
+        PC-->>Caller: resolutionComplete
+    end

@@ -1,0 +1,19 @@
+sequenceDiagram
+    title Underwriter LP Withdrawal — Instant (Free Liquidity Available)
+    autonumber
+
+    participant LP as Underwriter LP
+    participant Pool as Underwriter Reserve Pool
+    participant Acc as Accounting
+
+    LP->>Pool: withdraw(assetAmount)
+    Pool->>Acc: maxWithdraw(LP)
+    Acc-->>Pool: max = pro-rata freeLiquidity
+
+    alt assetAmount <= max
+        Pool->>Acc: burnShares(LP, sharesFor(assetAmount))
+        Pool->>Acc: freeLiquidity -= assetAmount
+        Pool-->>LP: transfer(assetAmount)
+    else assetAmount > max
+        Pool-->>LP: revert (insufficient free liquidity)
+    end

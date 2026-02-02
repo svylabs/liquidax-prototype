@@ -13,5 +13,35 @@
         "id": "loan-lifecycle",
         "title": "Loan Lifecycle State Machine",
         "file": "loan-lifecycle.mmd"
+    },
+    {
+        "id": "buffer-expiry-healthy",
+        "title": "Buffer Expiry: Case A (Vault Healthy)",
+        "file": "buffer-expiry-no-liquidation.mmd"
+    },
+    {
+        "id": "buffer-expiry-restores",
+        "title": "Buffer Expiry: Case B1 (Borrower Restores HF)",
+        "file": "buffer-expiry-no-liquidation-borrower-restores.mmd"
+    },
+    {
+        "id": "buffer-expiry-resolution",
+        "title": "Buffer Expiry: Case B2 (Resolution Initiated)",
+        "file": "buffer-expiry-no-liquidation-vault-unhealthy.mmd"
+    },
+    {
+        "id": "underwriter-deposit",
+        "title": "Underwriter LP Deposit",
+        "file": "underwriter-lp-deposit.mmd"
+    },
+    {
+        "id": "underwriter-withdraw-instant",
+        "title": "Underwriter LP Instant Withdrawal",
+        "file": "underwriter-lp-withdraw.mmd"
+    },
+    {
+        "id": "underwriter-withdraw-queued",
+        "title": "Underwriter LP Queued Withdrawal",
+        "file": "underwriter-lp-withdraw-queue.mmd"
     }
 ]
