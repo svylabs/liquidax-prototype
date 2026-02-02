@@ -1,0 +1,36 @@
+stateDiagram-v2
+    direction TB
+
+    [*] --> ExpiryReached
+    ExpiryReached --> CheckVaultHealth
+    
+    state CheckVaultHealth <<choice>>
+    CheckVaultHealth --> CaseA: Vault Healthy (HF >= 1.5)
+    CheckVaultHealth --> CaseB: Vault Unhealthy (HF < 1.5)
+
+    state CaseA {
+        [*] --> SecurePremium
+        SecurePremium --> ReturnPrincipal
+        ReturnPrincipal --> CaseA_Terminal
+    }
+
+    state CaseB {
+        [*] --> WaitBorrowerAction
+        WaitBorrowerAction --> CaseB1: Borrower Restores HF
+        WaitBorrowerAction --> CaseB2: Borrower Fails
+
+        state CaseB1 {
+            [*] --> PrincipalReturned
+            PrincipalReturned --> CaseB1_Terminal
+        }
+
+        state CaseB2 {
+            [*] --> WaterfallResolution
+            WaterfallResolution --> CaseB2_Terminal
+        }
+    }
+
+    CaseA_Terminal --> SettlementComplete
+    CaseB1_Terminal --> SettlementComplete
+    CaseB2_Terminal --> SettlementComplete
+    SettlementComplete --> [*]

@@ -1,0 +1,118 @@
+{
+    "id": "bufferExpiry",
+    "initial": "START",
+    "context": {
+        "borrower": {
+            "eth": 7.5
+        },
+        "uw": {
+            "eth": 10.0
+        },
+        "vault": {
+            "hf": 1.8
+        },
+        "buffer": {
+            "val": 2.0
+        }
+    },
+    "states": {
+        "START": {
+            "meta": {
+                "label": "Initialize"
+            },
+            "description": "Protection period has ended. Checking vault health factor...",
+            "on": {
+                "NEXT": "CheckVaultHealth"
+            }
+        },
+        "CheckVaultHealth": {
+            "meta": {
+                "label": "Checking Health"
+            },
+            "description": "What is the current state of the vault?",
+            "on": {
+                "SELECT_HEALTHY": {
+                    "target": "CaseA",
+                    "meta": {
+                        "label": "Vault Healthy (Case A)"
+                    }
+                },
+                "SELECT_UNHEALTHY": {
+                    "target": "CaseB",
+                    "meta": {
+                        "label": "Vault Unhealthy (Case B)"
+                    }
+                }
+            }
+        },
+        "CaseA": {
+            "meta": {
+                "label": "Case A: Healthy"
+            },
+            "description": "Vault HF >= 1.5. No liquidation risk. Returning capital to underwriters.",
+            "entry": [
+                {
+                    "type": "settleHealthy"
+                }
+            ],
+            "on": {
+                "NEXT": "SettlementComplete"
+            }
+        },
+        "CaseB": {
+            "meta": {
+                "label": "Case B: Unhealthy"
+            },
+            "description": "Vault HF < 1.5. Borrower must restore health factor.",
+            "on": {
+                "SELECT_RESTORED": {
+                    "target": "CaseB1",
+                    "meta": {
+                        "label": "Borrower Restores (Case B1)"
+                    }
+                },
+                "SELECT_FAILED": {
+                    "target": "CaseB2",
+                    "meta": {
+                        "label": "Borrower Fails (Case B2)"
+                    }
+                }
+            }
+        },
+        "CaseB1": {
+            "meta": {
+                "label": "Case B1: Restored"
+            },
+            "description": "Borrower adds 1 ETH collateral. Vault healthy. Principal returned.",
+            "entry": [
+                {
+                    "type": "settleRestored"
+                }
+            ],
+            "on": {
+                "NEXT": "SettlementComplete"
+            }
+        },
+        "CaseB2": {
+            "meta": {
+                "label": "Case B2: Foreclosure"
+            },
+            "description": "Borrower fails to restore. Resolution initiated (Waterfall).",
+            "entry": [
+                {
+                    "type": "settleForeclosure"
+                }
+            ],
+            "on": {
+                "NEXT": "SettlementComplete"
+            }
+        },
+        "SettlementComplete": {
+            "meta": {
+                "label": "Complete"
+            },
+            "description": "Settlement finalized. All actors accounted for.",
+            "type": "final"
+        }
+    }
+}

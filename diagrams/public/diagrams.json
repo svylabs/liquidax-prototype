@@ -12,22 +12,26 @@
     {
         "id": "loan-lifecycle",
         "title": "Loan Lifecycle State Machine",
-        "file": "loan-lifecycle.mmd"
+        "file": "loan-lifecycle.mmd",
+        "simulationUrl": "loan-lifecycle-sim.html"
     },
     {
         "id": "buffer-expiry-healthy",
         "title": "Buffer Expiry: Case A (Vault Healthy)",
-        "file": "buffer-expiry-no-liquidation.mmd"
+        "file": "buffer-expiry-no-liquidation.mmd",
+        "simulationUrl": "buffer-expiry-sim.html"
     },
     {
         "id": "buffer-expiry-restores",
         "title": "Buffer Expiry: Case B1 (Borrower Restores HF)",
-        "file": "buffer-expiry-no-liquidation-borrower-restores.mmd"
+        "file": "buffer-expiry-no-liquidation-borrower-restores.mmd",
+        "simulationUrl": "buffer-expiry-sim.html"
     },
     {
         "id": "buffer-expiry-resolution",
         "title": "Buffer Expiry: Case B2 (Resolution Initiated)",
-        "file": "buffer-expiry-no-liquidation-vault-unhealthy.mmd"
+        "file": "buffer-expiry-no-liquidation-vault-unhealthy.mmd",
+        "simulationUrl": "buffer-expiry-sim.html"
     },
     {
         "id": "underwriter-deposit",
@@ -42,6 +46,7 @@
     {
         "id": "underwriter-withdraw-queued",
         "title": "Underwriter LP Queued Withdrawal",
-        "file": "underwriter-lp-withdraw-queue.mmd"
+        "file": "underwriter-lp-withdraw-queue.mmd",
+        "simulationUrl": "withdraw-queue-sim.html"
     }
 ]

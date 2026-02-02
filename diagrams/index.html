@@ -105,6 +105,26 @@
             border-color: var(--accent);
         }
 
+        .sim-btn {
+            background: linear-gradient(135deg, var(--accent) 0%, #4f46e5 100%);
+            color: white;
+            padding: 12px 24px;
+            border-radius: 12px;
+            text-decoration: none;
+            font-weight: 600;
+            font-size: 0.9rem;
+            display: inline-flex;
+            align-items: center;
+            transition: all 0.2s;
+            box-shadow: 0 4px 6px -1px var(--accent-glow);
+        }
+
+        .sim-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 8px 15px -3px var(--accent-glow);
+            filter: brightness(1.1);
+        }
+
         #viewer {
             background: var(--card-bg);
             border: 1px solid var(--card-border);
@@ -188,6 +208,9 @@
             <select id="diagram-select">
                 <option value="" disabled selected>Select a diagram...</option>
             </select>
+            <div id="sim-link-container" style="display: none;">
+                <a id="sim-link" href="#" target="_blank" class="sim-btn">Launch Interactive Simulation</a>
+            </div>
         </div>
 
         <div id="viewer">
@@ -219,11 +242,12 @@
         const select = document.getElementById('diagram-select');
         const viewer = document.getElementById('viewer');
         const mermaidRoot = document.getElementById('mermaid-root');
+        let diagrams = [];
 
         async function init() {
             try {
                 const response = await fetch('public/diagrams.json');
-                const diagrams = await response.json();
+                diagrams = await response.json();
 
                 diagrams.forEach(diag => {
                     const option = document.createElement('option');
@@ -240,6 +264,17 @@
         select.addEventListener('change', async (e) => {
             const file = e.target.value;
             if (!file) return;
+
+            const selectedDiag = diagrams.find(d => d.file === file);
+            const simLinkContainer = document.getElementById('sim-link-container');
+            const simLink = document.getElementById('sim-link');
+
+            if (selectedDiag && selectedDiag.simulationUrl) {
+                simLink.href = `public/${selectedDiag.simulationUrl}`;
+                simLinkContainer.style.display = 'block';
+            } else {
+                simLinkContainer.style.display = 'none';
+            }
 
             // Kill previous instance
             if (panZoomInstance) {
