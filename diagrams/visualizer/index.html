@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GBFR | Custom Visualizer</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;700&family=JetBrains+Mono&display=swap"
+        rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/svg-pan-zoom@3.6.1/dist/svg-pan-zoom.min.js"></script>
+    <link rel="stylesheet" href="styles.css">
+</head>
+
+<body>
+    <div class="visualizer-container">
+        <!-- Left: State & Context -->
+        <aside class="panel">
+            <div class="panel-header">
+                <span class="subtitle">State Inspection</span>
+                <h2>Data Context</h2>
+            </div>
+
+            <div id="state-json" class="state-viewer">{}</div>
+
+            <div class="panel-header"
+                style="margin-top: 32px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center;">
+                <span class="subtitle">History</span>
+                <div style="display: flex; gap: 8px;">
+                    <button onclick="engine.undo()" class="btn-mini" title="Undo Last Step">↩️</button>
+                    <button id="btn-replay" class="btn-mini" title="Replay Sequence">▶️</button>
+                </div>
+            </div>
+            <div id="history-log" class="history-list"></div>
+        </aside>
+
+        <!-- Center: Visual Diagram -->
+        <main class="panel mermaid-panel">
+            <div id="mermaid-root"></div>
+
+            <div id="error-overlay"
+                style="display: none; position: absolute; inset: 0; background: rgba(0,0,0,0.8); z-index: 100; flex-direction: column; justify-content: center; align-items: center; padding: 40px; text-align: center;">
+                <div style="font-size: 3rem; margin-bottom: 20px;">⚠️</div>
+                <h2 style="color: #ef4444; margin-bottom: 12px;">Failed to Load Scenario</h2>
+                <p id="error-message" style="color: var(--text-muted); max-width: 400px; line-height: 1.6;"></p>
+                <button onclick="window.location.reload()" class="btn-action"
+                    style="margin-top: 24px; width: auto; padding: 12px 24px;">Reload Page</button>
+            </div>
+
+            <div style="position: absolute; top: 20px; right: 20px;">
+                <select id="scenario-select" class="btn-option"
+                    style="padding: 8px 16px; border-radius: 8px; background: rgba(0,0,0,0.5); border: 1px solid var(--border); color: white;">
+                    <option value="examples/simple-vault.json">Simple Vault Simulation</option>
+                </select>
+            </div>
+        </main>
+
+        <!-- Right: Controls -->
+        <aside class="panel">
+            <div class="panel-header">
+                <span class="subtitle">Simulation Controls</span>
+                <h2 id="current-state-label">Loading...</h2>
+                <p id="current-state-desc" style="font-size: 0.85rem; color: var(--text-muted); margin-top: 8px;"></p>
+            </div>
+
+            <div id="controls-root">
+                <!-- Controls will be injected here -->
+            </div>
+
+            <div id="replay-controls"
+                style="display: none; margin-top: 20px; padding: 16px; background: rgba(16, 185, 129, 0.1); border: 1px solid var(--success); border-radius: 12px; text-align: center;">
+                <p style="font-size: 0.75rem; color: var(--success); margin-bottom: 12px; font-weight: 600;">REPLAY MODE
+                    ACTIVE</p>
+                <button id="btn-replay-next" class="btn-action"
+                    style="background: var(--success); box-shadow: 0 4px 12px rgba(16, 185, 129, 0.3);">
+                    <span class="label">Next Step in Sequence</span>
+                    <span id="replay-remaining" class="target">3 steps remaining</span>
+                </button>
+                <button onclick="exitReplay()"
+                    style="background: transparent; border: none; color: var(--text-muted); font-size: 0.7rem; cursor: pointer; margin-top: 12px; text-decoration: underline;">Exit
+                    Replay</button>
+            </div>
+
+            <button onclick="engine.reset()" class="btn-option"
+                style="margin-top: auto; padding: 12px; background: transparent; border: 1px solid var(--border); color: var(--text-muted); border-radius: 12px; cursor: pointer;">Reset
+                Simulation</button>
+        </aside>
+    </div>
+
+    <script type="module">
+        import { VisualizerEngine } from './engine.js';
+
+        const engine = new VisualizerEngine();
+        window.engine = engine;
+
+        mermaid.initialize({
+            startOnLoad: false,
+            theme: 'dark',
+            securityLevel: 'loose',
+            state: { useMaxWidth: false }
+        });
+
+        async function init() {
+            try {
+                const scenarioUrl = document.getElementById('scenario-select').value;
+                console.log("Loading scenario:", scenarioUrl);
+
+                const resp = await fetch(scenarioUrl);
+                if (!resp.ok) throw new Error(`HTTP error! status: ${resp.status}`);
+
+                const config = await resp.json();
+                console.log("Scenario config loaded:", config.id);
+
+                document.getElementById('error-overlay').style.display = 'none';
+
+                if (engine.listeners.length === 0) {
+                    engine.subscribe(updateUI);
+                }
+                engine.load(config);
+            } catch (err) {
+                console.error("Initialization error:", err);
+                document.getElementById('error-overlay').style.display = 'flex';
+                document.getElementById('error-message').textContent = err.message + "\nCheck if the file exists at the correct path.";
+            }
+        }
+
+        let panZoom;
+
+        async function updateUI(state) {
+            // Update Text
+            document.getElementById('current-state-label').textContent = state.data?.label || state.id;
+            document.getElementById('current-state-desc').textContent = state.data?.description || '';
+            document.getElementById('state-json').textContent = JSON.stringify(state.context, null, 2);
+
+            // Update History
+            const historyLog = document.getElementById('history-log');
+            historyLog.innerHTML = state.history.slice().reverse().map(h => `
+                <div class="history-item">
+                    <span class="time">${h.timestamp}</span>
+                    <span class="event">${h.event}</span>
+                    <div style="font-size: 0.7rem; opacity: 0.6;">To: ${h.state}</div>
+                </div>
+            `).join('');
+
+            // Update Mermaid
+            const container = document.getElementById('mermaid-root');
+            container.removeAttribute('data-processed');
+            container.innerHTML = state.mermaid;
+
+            await mermaid.run({ nodes: [container] });
+
+            const svg = container.querySelector('svg');
+            if (svg) {
+                if (panZoom) panZoom.destroy();
+                panZoom = svgPanZoom(svg, {
+                    zoomEnabled: true,
+                    controlIconsEnabled: true,
+                    fit: true,
+                    center: true
+                });
+            }
+
+            // Update Controls
+            renderControls(state);
+        }
+
+        function renderControls(state) {
+            const root = document.getElementById('controls-root');
+            root.innerHTML = '';
+
+            Object.entries(state.availableEvents).forEach(([id, trans]) => {
+                const group = document.createElement('div');
+                group.className = 'input-group';
+
+                const btn = document.createElement('button');
+                btn.className = 'btn-action';
+                btn.innerHTML = `
+                    <span class="label">${trans.label || id}</span>
+                    <span class="target">→ ${state.id !== trans.to ? trans.to : 'Self'}</span>
+                `;
+
+                // Render inputs if any
+                const inputs = {};
+                if (trans.inputs) {
+                    trans.inputs.forEach(input => {
+                        const field = document.createElement('div');
+                        field.className = 'input-field';
+                        field.innerHTML = `
+                            <label>${input.label || input.name}</label>
+                            <input type="${input.type || 'text'}" 
+                                   id="input-${id}-${input.name}" 
+                                   value="${input.default || ''}">
+                        `;
+                        group.appendChild(field);
+
+                        // Collect values on change
+                        inputs[input.name] = input.default;
+                    });
+                }
+
+                btn.onclick = () => {
+                    const finalInputs = {};
+                    if (trans.inputs) {
+                        trans.inputs.forEach(input => {
+                            const val = document.getElementById(`input-${id}-${input.name}`).value;
+                            finalInputs[input.name] = input.type === 'number' ? parseFloat(val) : val;
+                        });
+                    }
+                    engine.send(id, finalInputs);
+                };
+
+                group.appendChild(btn);
+                root.appendChild(group);
+            });
+        }
+
+        let replayQueue = [];
+
+        window.exitReplay = function () {
+            replayQueue = [];
+            document.getElementById('replay-controls').style.display = 'none';
+            document.getElementById('controls-root').style.display = 'block';
+        };
+
+        init();
+
+        document.getElementById('scenario-select').onchange = init;
+
+        document.getElementById('btn-replay').onclick = () => {
+            const history = engine.history;
+            if (history.length <= 1) return;
+
+            // Extract sequence excluding initial state
+            replayQueue = history.slice(1).map(h => ({
+                event: h.event,
+                input: h.input
+            }));
+
+            engine.reset();
+
+            document.getElementById('replay-controls').style.display = 'block';
+            document.getElementById('controls-root').style.display = 'none';
+            document.getElementById('replay-remaining').textContent = `${replayQueue.length} steps remaining`;
+        };
+
+        document.getElementById('btn-replay-next').onclick = () => {
+            if (replayQueue.length === 0) return;
+
+            const next = replayQueue.shift();
+            engine.send(next.event, next.input);
+
+            if (replayQueue.length === 0) {
+                setTimeout(() => {
+                    alert("Replay Finished!");
+                    exitReplay();
+                }, 100);
+            } else {
+                document.getElementById('replay-remaining').textContent = `${replayQueue.length} steps remaining`;
+            }
+        };
+    </script>
+</body>
+
+</html>

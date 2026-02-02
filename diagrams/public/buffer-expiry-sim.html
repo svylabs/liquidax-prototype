@@ -325,8 +325,18 @@
     </div>
 
     <div class="main-view">
-        <div id="mermaid-container">
-            <div id="mermaid-root" class="mermaid"></div>
+        <div id="visualizer-placeholder"
+            style="flex-grow: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; background: rgba(0,0,0,0.2); border-radius: 24px; margin: 20px; border: 1px solid var(--card-border); text-align: center; padding: 40px; margin-bottom: 240px;">
+            <div style="font-size: 4rem; margin-bottom: 20px;">👁️</div>
+            <h2 style="font-family: 'Outfit', sans-serif; margin-bottom: 12px;">XState Visualizer Active</h2>
+            <p style="color: var(--text-secondary); max-width: 500px; line-height: 1.6;">
+                The Buffer Expiry logic is powered by <strong>XState v5</strong>.
+                A separate window should have opened with the <strong>Stately Inspector</strong>.
+            </p>
+            <div
+                style="margin-top: 32px; padding: 16px; background: rgba(245, 158, 11, 0.1); border: 1px dashed var(--warning); border-radius: 12px; font-family: monospace; font-size: 0.8rem; color: var(--warning);">
+                window._simActor.send({ type: 'NEXT' })
+            </div>
         </div>
 
         <div class="actor-display"
@@ -350,7 +360,6 @@
         import { SimulationEngine } from './simulation-engine.js';
 
         let engine;
-        let panZoom;
         let originalConfig;
 
         const actionRegistry = {
@@ -378,44 +387,8 @@
         async function init() {
             const resp = await fetch('buffer-expiry-config.json');
             originalConfig = await resp.json();
-
-            // Load Mermaid Source
-            const mResp = await fetch('buffer-expiry-flow.mmd');
-            const mSource = await mResp.text();
-
-            const container = document.getElementById('mermaid-root');
-            container.innerHTML = '';
-            container.textContent = mSource;
-
             engine = new SimulationEngine(originalConfig, actionRegistry);
-
-            mermaid.initialize({
-                startOnLoad: false,
-                theme: 'dark',
-                securityLevel: 'loose',
-                state: { useMaxWidth: false }
-            });
-            await mermaid.run({
-                nodes: [container]
-            });
-
-            setupPanZoom();
             updateUI();
-        }
-
-        function setupPanZoom() {
-            const svg = document.querySelector('#mermaid-root svg');
-            if (svg) {
-                if (panZoom) panZoom.destroy();
-                panZoom = svgPanZoom(svg, {
-                    zoomEnabled: true,
-                    controlIconsEnabled: true,
-                    fit: true,
-                    center: true,
-                    minZoom: 0.1,
-                    maxZoom: 10
-                });
-            }
         }
 
         window.applyConfig = function () {
@@ -425,42 +398,6 @@
             originalConfig.context.buffer.val = val;
             engine.reset();
             updateUI();
-        }
-
-        function highlightNodes() {
-            const state = engine.getState();
-            const svg = document.querySelector('#mermaid-root svg');
-            if (!svg) return;
-
-            // Clear existing classes
-            svg.querySelectorAll('.node').forEach(n => {
-                n.classList.remove('current-node', 'completed-node');
-            });
-
-            // Highlight history
-            state.history.forEach(h => {
-                const selectors = [
-                    `[id^="state-${h.state}-"]`,
-                    `[id="${h.state}"]`,
-                    `#${h.state}`
-                ];
-                selectors.forEach(sel => {
-                    svg.querySelectorAll(sel).forEach(el => el.classList.add('completed-node'));
-                });
-            });
-
-            // Highlight current
-            const curSelectors = [
-                `[id^="state-${state.currentStateId}-"]`,
-                `[id="${state.currentStateId}"]`,
-                `#${state.currentStateId}`
-            ];
-            curSelectors.forEach(sel => {
-                svg.querySelectorAll(sel).forEach(el => {
-                    el.classList.remove('completed-node');
-                    el.classList.add('current-node');
-                });
-            });
         }
 
         function updateUI() {
@@ -506,8 +443,6 @@
                 btn.onclick = () => { engine.reset(); updateUI(); };
                 btnControls.appendChild(btn);
             }
-
-            highlightNodes();
         }
 
         window.handleNext = function (idx) {
