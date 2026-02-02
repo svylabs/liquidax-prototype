@@ -1,0 +1,371 @@
+{
+    "id": "loan-lifecycle",
+    "name": "Loan Lifecycle (gBuffer)",
+    "initialState": "idle",
+    "context": {
+        "loan": {
+            "status": "Inactive",
+            "collateral": 0,
+            "debt": 0,
+            "hf": 0
+        },
+        "oracle": {
+            "price": 2000
+        },
+        "protection": {
+            "status": "None",
+            "totalAmount": 0,
+            "availableAmount": 0,
+            "injectedAmount": 0,
+            "mode": "None",
+            "activation": "None"
+        }
+    },
+    "states": {
+        "idle": {
+            "label": "Ready to Start",
+            "description": "Start the loan lifecycle by opening a new loan.",
+            "on": {
+                "OPEN_LOAN": {
+                    "to": "loan_opened",
+                    "label": "Open Loan",
+                    "inputs": [
+                        {
+                            "name": "deposit",
+                            "label": "Collateral (ETH)",
+                            "type": "number",
+                            "default": 10
+                        },
+                        {
+                            "name": "borrow",
+                            "label": "Debt (DAI)",
+                            "type": "number",
+                            "default": 5000
+                        }
+                    ],
+                    "action": "context.loan.collateral = input.deposit; context.loan.debt = input.borrow; context.loan.hf = (input.deposit * context.oracle.price) / input.borrow; context.loan.status = 'Open';"
+                }
+            }
+        },
+        "loan_opened": {
+            "label": "Loan Opened",
+            "description": "The loan is now open. Create a protection contract to secure it.",
+            "on": {
+                "CREATE_PROTECTION": {
+                    "to": "contract_created",
+                    "label": "Create Protection Contract",
+                    "action": "context.protection.status = 'ContractCreated';"
+                }
+            }
+        },
+        "contract_created": {
+            "label": "Contract Created",
+            "description": "Delegate the vault to the protection contract.",
+            "on": {
+                "DELEGATE_VAULT": {
+                    "to": "delegated",
+                    "label": "Delegate Vault",
+                    "action": "context.protection.status = 'Delegated';"
+                }
+            }
+        },
+        "delegated": {
+            "label": "Vault Delegated",
+            "description": "Configure the protection buffer (target HF, amount).",
+            "on": {
+                "CONFIGURE_BUFFER": {
+                    "to": "buffer_configured",
+                    "label": "Configure Buffer",
+                    "inputs": [
+                        {
+                            "name": "bufferSize",
+                            "label": "Buffer Size (ETH)",
+                            "type": "number",
+                            "default": 2
+                        }
+                    ],
+                    "action": "context.protection.totalAmount = input.bufferSize; context.protection.availableAmount = 0; context.protection.injectedAmount = 0; context.protection.status = 'Configured';"
+                }
+            }
+        },
+        "buffer_configured": {
+            "label": "Buffer Configured",
+            "description": "Select the funding mode for the buffer.",
+            "on": {
+                "SELECT_INSTANT": {
+                    "to": "instant_selected",
+                    "label": "Instant Funding",
+                    "action": "context.protection.mode = 'Instant';"
+                },
+                "SELECT_FOK": {
+                    "to": "fok_selected",
+                    "label": "Fill-or-Kill (FOK)",
+                    "action": "context.protection.mode = 'FillOrKill';"
+                }
+            }
+        },
+        "instant_selected": {
+            "label": "Instant Selected",
+            "description": "Premium paid and terms accepted.",
+            "on": {
+                "PAY_AND_CONTINUE": {
+                    "to": "activation_mode",
+                    "label": "Pay Premium & Proceed",
+                    "action": "context.protection.availableAmount = context.protection.totalAmount;"
+                }
+            }
+        },
+        "fok_selected": {
+            "label": "FOK Selected",
+            "description": "Waiting for underwriters to fill the buffer.",
+            "on": {
+                "START_FILL": {
+                    "to": "pending_fill",
+                    "label": "Start Fill Window"
+                }
+            }
+        },
+        "pending_fill": {
+            "label": "Pending Fill",
+            "description": "The buffer is being filled by capital providers.",
+            "on": {
+                "FILL_SUCCESS": {
+                    "to": "activation_mode",
+                    "label": "Min. Buffer Reached",
+                    "action": "context.protection.status = 'Filled'; context.protection.availableAmount = context.protection.totalAmount;"
+                },
+                "FILL_FAILED": {
+                    "to": "killed",
+                    "label": "Window Expired (Fail)",
+                    "action": "context.protection.status = 'Killed';"
+                }
+            }
+        },
+        "killed": {
+            "label": "FOK Killed",
+            "description": "Minimum buffer not met in time. Capital refunded.",
+            "on": {
+                "FINISH": {
+                    "to": "terminal_killed",
+                    "label": "End Lifecycle"
+                }
+            }
+        },
+        "terminal_killed": {
+            "label": "Lifecycle Ended (Killed)",
+            "description": "The protection setup failed.",
+            "on": {
+                "RESET": {
+                    "to": "idle",
+                    "label": "Start Over"
+                }
+            }
+        },
+        "activation_mode": {
+            "label": "Activation Choice",
+            "description": "Decide how the buffer should be deployed.",
+            "on": {
+                "IMMEDIATE": {
+                    "to": "active_deployed",
+                    "label": "Immediate Deployment",
+                    "action": "context.protection.activation = 'Immediate'; context.protection.status = 'Active';"
+                },
+                "CONDITIONAL": {
+                    "to": "active_standby",
+                    "label": "Conditional (Standby)",
+                    "action": "context.protection.activation = 'Conditional'; context.protection.status = 'StandingBy';"
+                }
+            }
+        },
+        "active_deployed": {
+            "label": "Active (Deployed)",
+            "description": "Buffer is deployed and protecting the loan.",
+            "on": {
+                "START_MONITORING": {
+                    "to": "monitoring",
+                    "label": "Enter Monitoring"
+                }
+            }
+        },
+        "active_standby": {
+            "label": "Active (Standby)",
+            "description": "Buffer is committed but not yet injected.",
+            "on": {
+                "START_MONITORING": {
+                    "to": "monitoring",
+                    "label": "Enter Monitoring"
+                }
+            }
+        },
+        "monitoring": {
+            "label": "Monitoring",
+            "description": "The loan health is tracked against the market.",
+            "on": {
+                "MARKET_STABLE": {
+                    "to": "monitoring",
+                    "label": "Price Stable",
+                    "inputs": [
+                        {
+                            "name": "rise",
+                            "label": "Price Rise (%)",
+                            "type": "number",
+                            "default": 1
+                        }
+                    ],
+                    "action": "context.oracle.price *= (1 + input.rise / 100); context.loan.hf = (context.loan.collateral * context.oracle.price) / context.loan.debt;"
+                },
+                "MARKET_VOLATILE": {
+                    "to": "monitoring",
+                    "label": "Price Volatile",
+                    "inputs": [
+                        {
+                            "name": "drop",
+                            "label": "Price Drop (%)",
+                            "type": "number",
+                            "default": 5
+                        }
+                    ],
+                    "action": "context.oracle.price *= (1 - input.drop / 100); context.loan.hf = (context.loan.collateral * context.oracle.price) / context.loan.debt;"
+                },
+                "TRIGGER_INJECTION": {
+                    "to": "triggered",
+                    "label": "HF Threshold Met",
+                    "action": "context.protection.status = 'Triggered';"
+                },
+                "DURATION_END": {
+                    "to": "expired",
+                    "label": "Protection Expired"
+                },
+                "LIQUIDATED": {
+                    "to": "liquidated",
+                    "label": "Liquidated (Crashed)",
+                    "action": "context.loan.status = 'Liquidated'; context.loan.hf = 0; context.protection.availableAmount = 0;"
+                }
+            }
+        },
+        "triggered": {
+            "label": "Triggered",
+            "description": "Buffer is being injected to restore health.",
+            "on": {
+                "INJECT_ALL": {
+                    "to": "post_injection",
+                    "label": "Inject All Capital",
+                    "action": "const amount = context.protection.availableAmount; context.loan.collateral += amount; context.protection.injectedAmount += amount; context.protection.availableAmount = 0; context.loan.hf = (context.loan.collateral * context.oracle.price) / context.loan.debt;"
+                },
+                "INJECT_ITERATIVE": {
+                    "to": "post_injection",
+                    "label": "Inject Iterative (0.5 ETH)",
+                    "action": "const step = Math.min(0.5, context.protection.availableAmount); context.loan.collateral += step; context.protection.injectedAmount += step; context.protection.availableAmount -= step; context.loan.hf = (context.loan.collateral * context.oracle.price) / context.loan.debt;"
+                }
+            }
+        },
+        "post_injection": {
+            "label": "Post Injection",
+            "description": "Capital has been injected. Returning to monitoring.",
+            "on": {
+                "CONTINUE": {
+                    "to": "monitoring",
+                    "label": "Return to Monitoring"
+                }
+            }
+        },
+        "expired": {
+            "label": "Expired",
+            "description": "Protection duration has ended. Settling.",
+            "on": {
+                "HEALTHY": {
+                    "to": "settle_no_liq",
+                    "label": "Vault is Healthy"
+                },
+                "UNHEALTHY": {
+                    "to": "must_restore",
+                    "label": "Vault is Unhealthy"
+                }
+            }
+        },
+        "settle_no_liq": {
+            "label": "Settling (Safe)",
+            "description": "Underwriters withdraw principal. Borrower pays premium.",
+            "on": {
+                "FINISH": {
+                    "to": "terminal_success",
+                    "label": "End Lifecycle"
+                }
+            }
+        },
+        "must_restore": {
+            "label": "Restore HF Required",
+            "description": "Borrower must restore HF to withdraw or settle.",
+            "on": {
+                "RESTORED": {
+                    "to": "terminal_restored",
+                    "label": "Borrower Restored HF"
+                },
+                "FAIL": {
+                    "to": "resolution",
+                    "label": "Resolution Initiated"
+                }
+            }
+        },
+        "resolution": {
+            "label": "Resolution Waterfall",
+            "description": "Protocol forecloses. Waterfall applied.",
+            "on": {
+                "FINISH": {
+                    "to": "terminal_resolution",
+                    "label": "End Lifecycle"
+                }
+            }
+        },
+        "liquidated": {
+            "label": "Liquidated",
+            "description": "Liquidation occurred. Settling losses.",
+            "on": {
+                "FINISH": {
+                    "to": "terminal_liquidated",
+                    "label": "End Lifecycle"
+                }
+            }
+        },
+        "terminal_success": {
+            "label": "Success: Complete",
+            "description": "Loan protected successfully through duration.",
+            "on": {
+                "RESET": {
+                    "to": "idle",
+                    "label": "Start Over"
+                }
+            }
+        },
+        "terminal_restored": {
+            "label": "Success: Restored",
+            "description": "Borrower restored health at expiry.",
+            "on": {
+                "RESET": {
+                    "to": "idle",
+                    "label": "Start Over"
+                }
+            }
+        },
+        "terminal_resolution": {
+            "label": "Settled: Resolution",
+            "description": "Loan resolved through waterfall.",
+            "on": {
+                "RESET": {
+                    "to": "idle",
+                    "label": "Start Over"
+                }
+            }
+        },
+        "terminal_liquidated": {
+            "label": "Settled: Liquidated",
+            "description": "Loan was liquidated during monitoring.",
+            "on": {
+                "RESET": {
+                    "to": "idle",
+                    "label": "Start Over"
+                }
+            }
+        }
+    }
+}

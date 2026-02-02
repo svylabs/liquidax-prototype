@@ -19,22 +19,26 @@
     <div class="visualizer-container">
         <!-- Left: State & Context -->
         <aside class="panel">
-            <div class="panel-header">
-                <span class="subtitle">State Inspection</span>
-                <h2>Data Context</h2>
+            <div class="tab-bar">
+                <button class="tab-btn active" onclick="switchTab('context')" id="tab-btn-context">Context</button>
+                <button class="tab-btn" onclick="switchTab('history')" id="tab-btn-history">History</button>
             </div>
 
-            <div id="state-json" class="state-viewer">{}</div>
-
-            <div class="panel-header"
-                style="margin-top: 32px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center;">
-                <span class="subtitle">History</span>
-                <div style="display: flex; gap: 8px;">
-                    <button onclick="engine.undo()" class="btn-mini" title="Undo Last Step">↩️</button>
-                    <button id="btn-replay" class="btn-mini" title="Replay Sequence">▶️</button>
+            <div id="panel-context">
+                <div class="panel-header">
+                    <span class="subtitle">State Inspection</span>
+                    <h2>Data Context</h2>
                 </div>
+                <div id="state-json" class="state-viewer">{}</div>
             </div>
-            <div id="history-log" class="history-list"></div>
+
+            <div id="panel-history" class="hidden">
+                <div class="panel-header">
+                    <span class="subtitle">Timeline</span>
+                    <h2>Event History</h2>
+                </div>
+                <div id="history-log" class="history-list"></div>
+            </div>
         </aside>
 
         <!-- Center: Visual Diagram -->
@@ -53,7 +57,7 @@
             <div style="position: absolute; top: 20px; right: 20px;">
                 <select id="scenario-select" class="btn-option"
                     style="padding: 8px 16px; border-radius: 8px; background: rgba(0,0,0,0.5); border: 1px solid var(--border); color: white;">
-                    <option value="examples/simple-vault.json">Simple Vault Simulation</option>
+                    <option value="examples/loan-lifecycle.json">Loan Lifecycle (gBuffer)</option>
                 </select>
             </div>
         </main>
@@ -61,8 +65,16 @@
         <!-- Right: Controls -->
         <aside class="panel">
             <div class="panel-header">
-                <span class="subtitle">Simulation Controls</span>
-                <h2 id="current-state-label">Loading...</h2>
+                <div style="display: flex; justify-content: space-between; align-items: flex-start;">
+                    <div>
+                        <span class="subtitle">Simulation Controls</span>
+                        <h2 id="current-state-label">Loading...</h2>
+                    </div>
+                    <div style="display: flex; gap: 8px;">
+                        <button onclick="engine.undo()" class="btn-mini" title="Undo Last Step">↩️</button>
+                        <button id="btn-replay" class="btn-mini" title="Replay Sequence">▶️</button>
+                    </div>
+                </div>
                 <p id="current-state-desc" style="font-size: 0.85rem; color: var(--text-muted); margin-top: 8px;"></p>
             </div>
 
@@ -84,9 +96,11 @@
                     Replay</button>
             </div>
 
-            <button onclick="engine.reset()" class="btn-option"
-                style="margin-top: auto; padding: 12px; background: transparent; border: 1px solid var(--border); color: var(--text-muted); border-radius: 12px; cursor: pointer;">Reset
-                Simulation</button>
+            <div style="margin-top: auto; padding-top: 20px; border-top: 1px solid var(--border);">
+                <button onclick="engine.reset()" class="btn-option"
+                    style="width: 100%; padding: 12px; background: transparent; border: 1px solid var(--border); color: var(--text-muted); border-radius: 12px; cursor: pointer;">Reset
+                    Simulation</button>
+            </div>
         </aside>
     </div>
 
@@ -127,9 +141,67 @@
             }
         }
 
+        function getViewStateKey() {
+            return `visualizer_view_${engine.config?.id}`;
+        }
+
+        let isProgrammatic = true;
+
+        // Listen for manual interaction on the diagram container
+        const mermaidRoot = document.getElementById('mermaid-root');
+        ['mousedown', 'touchstart', 'wheel'].forEach(evt => {
+            mermaidRoot.addEventListener(evt, () => {
+                isProgrammatic = false;
+            }, { passive: true });
+        });
+
+        function saveViewState() {
+            if (!panZoom || !engine.config || isProgrammatic) return;
+            const state = {
+                pan: panZoom.getPan(),
+                zoom: panZoom.getZoom(),
+                scenarioId: engine.config.id
+            };
+            localStorage.setItem(getViewStateKey(), JSON.stringify(state));
+        }
+
+        function loadViewState() {
+            const scenarioId = engine.config?.id;
+            if (!scenarioId) return null;
+            const saved = localStorage.getItem(getViewStateKey());
+            if (!saved) return null;
+            try {
+                const state = JSON.parse(saved);
+                return state.scenarioId === scenarioId ? state : null;
+            } catch (e) {
+                return null;
+            }
+        }
+
+        window.switchTab = function (tabId) {
+            document.getElementById('panel-context').classList.toggle('hidden', tabId !== 'context');
+            document.getElementById('panel-history').classList.toggle('hidden', tabId !== 'history');
+            document.getElementById('tab-btn-context').classList.toggle('active', tabId === 'context');
+            document.getElementById('tab-btn-history').classList.toggle('active', tabId === 'history');
+        };
+
         let panZoom;
+        let lastScenarioId = null;
 
         async function updateUI(state) {
+            // Check if scenario changed to decide whether to reset zoom
+            const scenarioId = engine.config?.id;
+            const isNewScenario = lastScenarioId !== scenarioId;
+            lastScenarioId = scenarioId;
+
+            // Always try to load saved state for the current scenario
+            const savedState = loadViewState();
+
+            if (panZoom) {
+                panZoom.destroy();
+                panZoom = null;
+            }
+
             // Update Text
             document.getElementById('current-state-label').textContent = state.data?.label || state.id;
             document.getElementById('current-state-desc').textContent = state.data?.description || '';
@@ -154,13 +226,22 @@
 
             const svg = container.querySelector('svg');
             if (svg) {
-                if (panZoom) panZoom.destroy();
+                isProgrammatic = true;
                 panZoom = svgPanZoom(svg, {
                     zoomEnabled: true,
                     controlIconsEnabled: true,
-                    fit: true,
-                    center: true
+                    fit: !savedState,
+                    center: !savedState,
+                    minZoom: 0.05,
+                    maxZoom: 20,
+                    onZoom: () => saveViewState(),
+                    onPan: () => saveViewState()
                 });
+
+                if (savedState) {
+                    panZoom.zoom(savedState.zoom);
+                    panZoom.pan(savedState.pan);
+                }
             }
 
             // Update Controls
