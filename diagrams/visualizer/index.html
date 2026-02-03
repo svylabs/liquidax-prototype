@@ -264,21 +264,40 @@
                 `;
 
                 // Render inputs if any
-                const inputs = {};
                 if (trans.inputs) {
                     trans.inputs.forEach(input => {
                         const field = document.createElement('div');
                         field.className = 'input-field';
-                        field.innerHTML = `
-                            <label>${input.label || input.name}</label>
-                            <input type="${input.type || 'text'}" 
-                                   id="input-${id}-${input.name}" 
-                                   value="${input.default || ''}">
-                        `;
-                        group.appendChild(field);
 
-                        // Collect values on change
-                        inputs[input.name] = input.default;
+                        if (input.type === 'table') {
+                            field.innerHTML = `
+                                <label>${input.label || input.name}</label>
+                                <div class="table-input-container">
+                                    <table class="input-table" id="table-${id}-${input.name}">
+                                        <thead>
+                                            <tr>
+                                                ${input.columns.map(c => `<th>${c.label || c.name}</th>`).join('')}
+                                                <th style="width: 30px;"></th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <!-- Rows injected here -->
+                                        </tbody>
+                                    </table>
+                                    <button class="btn-table-add" onclick="addTableRow('${id}', '${input.name}', ${JSON.stringify(input.columns).replace(/"/g, '&quot;')})">
+                                        + Add Contributor
+                                    </button>
+                                </div>
+                            `;
+                        } else {
+                            field.innerHTML = `
+                                <label>${input.label || input.name}</label>
+                                <input type="${input.type || 'text'}" 
+                                       id="input-${id}-${input.name}" 
+                                       value="${input.default || ''}">
+                            `;
+                        }
+                        group.appendChild(field);
                     });
                 }
 
@@ -286,8 +305,22 @@
                     const finalInputs = {};
                     if (trans.inputs) {
                         trans.inputs.forEach(input => {
-                            const val = document.getElementById(`input-${id}-${input.name}`).value;
-                            finalInputs[input.name] = input.type === 'number' ? parseFloat(val) : val;
+                            if (input.type === 'table') {
+                                // Collect all rows from the table
+                                const table = document.getElementById(`table-${id}-${input.name}`);
+                                const rows = table.querySelectorAll('.table-row');
+                                finalInputs[input.name] = Array.from(rows).map(row => {
+                                    const rowData = {};
+                                    input.columns.forEach(col => {
+                                        const el = row.querySelector(`[data-col="${col.name}"]`);
+                                        rowData[col.name] = col.type === 'number' ? parseFloat(el.value) : el.value;
+                                    });
+                                    return rowData;
+                                });
+                            } else {
+                                const val = document.getElementById(`input-${id}-${input.name}`).value;
+                                finalInputs[input.name] = input.type === 'number' ? parseFloat(val) : val;
+                            }
                         });
                     }
                     engine.send(id, finalInputs);
@@ -297,6 +330,24 @@
                 root.appendChild(group);
             });
         }
+
+        window.addTableRow = function (eventId, inputName, columns) {
+            const tbody = document.querySelector(`#table-${eventId}-${inputName} tbody`);
+            const row = document.createElement('tr');
+            row.className = 'table-row';
+
+            let cells = columns.map(col => `
+                <td>
+                    <input type="${col.type === 'number' ? 'number' : 'text'}" 
+                           data-col="${col.name}" 
+                           value="${col.default || ''}">
+                </td>
+            `).join('');
+
+            cells += `<td><button class="btn-table-del" onclick="this.closest('tr').remove()">✕</button></td>`;
+            row.innerHTML = cells;
+            tbody.appendChild(row);
+        };
 
         let replayQueue = [];
 

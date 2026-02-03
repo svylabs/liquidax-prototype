@@ -15,8 +15,10 @@
         "protection": {
             "status": "None",
             "totalAmount": 0,
+            "targetThreshold": 0,
             "availableAmount": 0,
             "injectedAmount": 0,
+            "capitalUnlocked": 0,
             "mode": "None",
             "activation": "None"
         }
@@ -82,9 +84,15 @@
                             "label": "Buffer Size (ETH)",
                             "type": "number",
                             "default": 2
+                        },
+                        {
+                            "name": "targetThreshold",
+                            "label": "Target Threshold (HF)",
+                            "type": "number",
+                            "default": 1.2
                         }
                     ],
-                    "action": "context.protection.totalAmount = input.bufferSize; context.protection.availableAmount = 0; context.protection.injectedAmount = 0; context.protection.status = 'Configured';"
+                    "action": "context.protection.totalAmount = input.bufferSize; context.protection.targetThreshold = input.targetThreshold; context.protection.availableAmount = 0; context.protection.injectedAmount = 0; context.protection.status = 'Configured';"
                 }
             }
         },
@@ -121,7 +129,28 @@
             "on": {
                 "START_FILL": {
                     "to": "pending_fill",
-                    "label": "Start Fill Window"
+                    "label": "Start Fill Window",
+                    "inputs": [
+                        {
+                            "name": "contributors",
+                            "label": "Contributors",
+                            "type": "table",
+                            "columns": [
+                                {
+                                    "name": "address",
+                                    "label": "Address",
+                                    "type": "text"
+                                },
+                                {
+                                    "name": "amount",
+                                    "label": "ETH",
+                                    "type": "number",
+                                    "default": 0.5
+                                }
+                            ]
+                        }
+                    ],
+                    "action": "const total = input.contributors.reduce((sum, c) => sum + c.amount, 0); context.protection.availableAmount = total; context.protection.status = 'Filling';"
                 }
             }
         },
@@ -132,7 +161,7 @@
                 "FILL_SUCCESS": {
                     "to": "activation_mode",
                     "label": "Min. Buffer Reached",
-                    "action": "context.protection.status = 'Filled'; context.protection.availableAmount = context.protection.totalAmount;"
+                    "action": "context.protection.status = 'Filled';"
                 },
                 "FILL_FAILED": {
                     "to": "killed",
@@ -212,7 +241,20 @@
                             "default": 1
                         }
                     ],
-                    "action": "context.oracle.price *= (1 + input.rise / 100); context.loan.hf = (context.loan.collateral * context.oracle.price) / context.loan.debt;"
+                    "action": "context.oracle.price *= (1 + input.rise / 100); context.loan.hf = (context.loan.collateral * context.oracle.price) / context.loan.debt; if (context.protection.injectedAmount > 0) { context.protection.capitalUnlocked = Math.min(context.protection.injectedAmount, Math.max(0, context.loan.collateral - (context.loan.debt * (context.protection.targetThreshold || 1.2) / context.oracle.price))); }"
+                },
+                "WITHDRAW_COLLATERAL": {
+                    "to": "monitoring",
+                    "label": "Withdraw Collateral",
+                    "inputs": [
+                        {
+                            "name": "amount",
+                            "label": "Amount (ETH)",
+                            "type": "number",
+                            "default": 1
+                        }
+                    ],
+                    "action": "const maxWithdraw = Math.max(0, context.loan.collateral - (context.loan.debt * (context.protection.targetThreshold || 1.2) / context.oracle.price)); if (input.amount <= maxWithdraw) { context.loan.collateral -= input.amount; context.loan.hf = (context.loan.collateral * context.oracle.price) / context.loan.debt; }"
                 },
                 "MARKET_VOLATILE": {
                     "to": "monitoring",
@@ -225,7 +267,7 @@
                             "default": 5
                         }
                     ],
-                    "action": "context.oracle.price *= (1 - input.drop / 100); context.loan.hf = (context.loan.collateral * context.oracle.price) / context.loan.debt;"
+                    "action": "context.oracle.price *= (1 - input.drop / 100); context.loan.hf = (context.loan.collateral * context.oracle.price) / context.loan.debt; if (context.protection.injectedAmount > 0) { context.protection.capitalUnlocked = Math.min(context.protection.injectedAmount, Math.max(0, context.loan.collateral - (context.loan.debt * (context.protection.targetThreshold || 1.2) / context.oracle.price))); }"
                 },
                 "TRIGGER_INJECTION": {
                     "to": "triggered",
@@ -250,7 +292,7 @@
                 "INJECT_ALL": {
                     "to": "post_injection",
                     "label": "Inject All Capital",
-                    "action": "const amount = context.protection.availableAmount; context.loan.collateral += amount; context.protection.injectedAmount += amount; context.protection.availableAmount = 0; context.loan.hf = (context.loan.collateral * context.oracle.price) / context.loan.debt;"
+                    "action": "const amount = context.protection.availableAmount; context.loan.collateral += amount; context.protection.injectedAmount += amount; context.protection.availableAmount = 0; context.loan.hf = (context.loan.collateral * context.oracle.price) / context.loan.debt; context.protection.capitalUnlocked = context.protection.injectedAmount;"
                 },
                 "INJECT_ITERATIVE": {
                     "to": "post_injection",
