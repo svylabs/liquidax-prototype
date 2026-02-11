@@ -4,10 +4,13 @@ This document tracks the code-level changes implemented to accommodate the Healt
 
 ## Core Smart Contracts
 
-### [MODIFY] [UnderwriterPool.sol](../../contracts/UnderwriterPool.sol)
+### [MODIFY]- [x] Create `docs/pricing/band-pricing.md` with economic walkthroughs <!-- id: 24 -->
+- [x] Create `docs/pricing/band-cost.md` with $10k detailed analysis <!-- id: 26 -->
+- [x] Create `docs/pricing/band-value.md` with value analysis for 3 parties <!-- id: 27 -->
+- [x] Refactor `UnderwriterPool.sol` to use Dual-Fee (Protocol + APR) pricing <!-- id: 25 -->
 *   Implemented `calculateSurvivalBuffer` using iterative price drop math.
-*   Updated `getPrice` to include `currentHF` risk assessment and utilization-based surge logic.
-*   Standardized `buyProtection` to use Wad/Ray math correctly.
+*   **Refactor**: Migrated to a **Dual-Fee Pricing Model**. Separated costs into a fixed **Protocol daily fee** (0.001 ETH/day) and an APR-based **Underwriter Return**.
+*   Updated `getPrice` to combine Base Fee, Protocol Fee, and Pro-rata APR Premium.
 
 ### [MODIFY] [GhostBuffer.sol](../../contracts/GhostBuffer.sol)
 *   Added `protector` state variable for authorized capital management.
@@ -49,3 +52,18 @@ This document tracks the code-level changes implemented to accommodate the Healt
 ### [EXPAND] [userstory-band.md](../../docs/pricing/userstory-band.md)
 *   Added verbose walkthroughs for **Auto Safety Refills** (Flash Swap backstop) and **Manual Refills** (Just-In-Time efficiency).
 *   Added **Path C: The Bull Run** to demonstrate manual equity management and restricted reclaims.
+
+### [NEW] [band-pricing.md](../../docs/pricing/band-pricing.md)
+*   Created a detailed economic walkthrough attaching specific ETH prices and premiums to Alice's journey.
+*   Documented the transition to the **Pro-rata APR Model**, replacing risk multipliers with standard daily-calculated rates.
+*   Documented the cost comparison of the Emergency Backstop.
+
+### [NEW] [band-cost.md](../../docs/pricing/band-cost.md)
+*   Provided a "Statement of Costs" for a $10,000 loan over 30 days.
+*   Detailed the upfront $125 outlay and the specific financial outcomes for Crash ( Path A), Proactive (Path B), and Bull Run (Path C) scenarios.
+
+### [NEW] [band-value.md](../../docs/pricing/band-value.md)
+*   Analyzed the value proposition for Borrowers, Underwriters, and the Protocol.
+*   Quantified **Alice's Net Cost**, factoring in yield from unlocked capital (32% liquidity gain).
+*   Addressed the **Race Condition** liquidation risk and protocol-level mitigations.
+*   Projected a **$18M ARR** for the protocol based on a $1B SOM adoptation.

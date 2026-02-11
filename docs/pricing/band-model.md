@@ -15,11 +15,11 @@ The amount of capital required for protection is calculated based on the borrowe
 *   **Math**: `Injection = (Delta_HF * Debt) / (Price_Lower * LTV_Threshold)`
 *   This ensures the borrower only leases the exact amount of capital needed for their specific risk profile.
 
-### 3. Surge Pricing (Utilization-Based)
-The `UnderwriterPool` implements a kinked interest rate model:
-*   **Base Rate**: Flat entry fee.
-*   **Risk Multiplier**: Higher premiums for borrowers starting closer to the liquidation line.
-*   **Utilization Surge**: If pool liquidity is low (utilization > 80%), premiums increase exponentially to attract more underwriters.
+### 3. Dual-Fee Pricing Model
+The `UnderwriterPool` distinguishes between infrastructure costs and capital costs:
+*   **Protocol Fee (Daily)**: A fixed 0.001 ETH/day rate to keep the protection contract and sentinel monitoring active.
+*   **Underwriter Return (APR)**: A pro-rata annual rate for capital reservations, providing yield to the liquidity providers.
+*   **Utilization Surge**: If pool liquidity is low (utilization > 80%), the Underwriter APR increases to attract more capital.
 
 ## Safety Refill Strategies
 

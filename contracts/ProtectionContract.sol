@@ -23,13 +23,15 @@ contract ProtectionContract {
     uint256 public constant RISK_FLOOR = 1.10 * 1e18;
     uint256 public constant TARGET_HF = 1.15 * 1e18;
     uint256 public constant EFFICIENCY_CEILING = 1.20 * 1e18;
+    uint256 public constant SENTINEL_BOUNTY = 0.005 * 1e18; // 0.005 ETH per execution
 
     address public ghostBuffer;
+    uint256 public gasTank; // Funded by Protocol Fees
 
     mapping(address => uint256) public bufferUsage;
 
-    event RescueExecuted(uint256 hfBefore, uint256 hfAfter, uint256 amount);
-    event RebalanceExecuted(uint256 hfBefore, uint256 hfAfter, uint256 amount);
+    event RescueExecuted(uint256 hfBefore, uint256 hfAfter, uint256 amount, uint256 bounty);
+    event RebalanceExecuted(uint256 hfBefore, uint256 hfAfter, uint256 amount, uint256 bounty);
     event Injected(uint256 amount);
     event Reclaimed(uint256 amount);
 
@@ -85,6 +87,12 @@ contract ProtectionContract {
         uint256 ethToTopup = valueToTopup / currentPrice;
 
         if (ethToTopup > 0) {
+            // Pay Sentinel Bounty from Gas Tank
+            require(gasTank >= SENTINEL_BOUNTY, "Gas tank empty");
+            gasTank -= SENTINEL_BOUNTY;
+            (bool bountySuccess, ) = payable(msg.sender).call{value: SENTINEL_BOUNTY}("");
+            require(bountySuccess, "Bounty transfer failed");
+
             // Pull from GhostBuffer
             GhostBuffer(payable(ghostBuffer)).spend(ethToTopup);
             
@@ -94,7 +102,7 @@ contract ProtectionContract {
             mcdJoin.join(cdpManager.urns(cdpId), ethToTopup);
             cdpManager.frob(cdpId, int256(ethToTopup), 0);
             
-            emit RescueExecuted(_hfBefore, getHealthFactor(), ethToTopup);
+            emit RescueExecuted(_hfBefore, getHealthFactor(), ethToTopup, SENTINEL_BOUNTY);
         }
     }
 
@@ -124,6 +132,12 @@ contract ProtectionContract {
         }
 
         if (ethToWithdraw > 0) {
+            // Pay Sentinel Bounty from Gas Tank
+            require(gasTank >= SENTINEL_BOUNTY, "Gas tank empty");
+            gasTank -= SENTINEL_BOUNTY;
+            (bool bountySuccess, ) = payable(msg.sender).call{value: SENTINEL_BOUNTY}("");
+            require(bountySuccess, "Bounty transfer failed");
+
             // Withdraw from Maker (frob with negative ink)
             cdpManager.frob(cdpId, -int256(ethToWithdraw), 0);
             mcdJoin.exit(cdpManager.urns(cdpId), ethToWithdraw);
@@ -131,7 +145,7 @@ contract ProtectionContract {
             weth.withdraw(ethToWithdraw);
             GhostBuffer(payable(ghostBuffer)).reclaim{value: ethToWithdraw}();
             
-            emit RebalanceExecuted(_hfBefore, getHealthFactor(), ethToWithdraw);
+            emit RebalanceExecuted(_hfBefore, getHealthFactor(), ethToWithdraw, SENTINEL_BOUNTY);
         }
     }
 
@@ -223,5 +237,12 @@ contract ProtectionContract {
         (, rate, , , ) = vat.ilks(ilk);
     }
 
-    receive() external payable {}
+    function fundGasTank() external payable {
+        gasTank += msg.value;
+    }
+
+    receive() external payable {
+        // Direct transfers from owner or manager fund the gas tank
+        gasTank += msg.value;
+    }
 }
