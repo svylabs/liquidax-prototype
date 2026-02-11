@@ -40,14 +40,15 @@ sequenceDiagram
 
 ## 2. Instant Liquidity (Pool-Priced)
 
-In this model, the pool manager sets the pricing parameters, and borrowers buy protection "off the shelf." This provides immediate certainty to the borrower.
+In this model, the pool manager sets parameters that balance protocol sustainability with underwriter returns. This is the foundation of the **Dynamic Band Model**.
 
 ### Key Characteristics
-- **Pool-Priced**: The `UnderwriterPool` manager defines a pricing function (Base Fee + Time-based Fee + Collateral-weighted Fee). While standard models are provided, managers can implement bespoke pricing logic.
-- **HF Parameters**: Individual pools can set a "Target HF" or a "Minimum Target HF" they are willing to underwrite. The UI typically maps these to selectable slabs for the borrower.
-- **Instant Execution**: The borrower pays the calculated premium and receives immediate funding from the pool's liquid assets.
-- **Automated Deployment**: The `UnderwriterPool` contract automatically deploys and funds a new `GhostBuffer` instance for the borrower.
-- **Immediate Activation**: Since the pool provides the full amount requested, the buffer is activated at the moment of creation.
+- **Dual-Fee Pricing**: The `UnderwriterPool` separates costs into:
+    - **Protocol Fee (Daily)**: A fixed rate (e.g., 0.001 ETH/day) to cover infrastructure and automation.
+    - **Underwriter APR**: A pro-rata interest rate (e.g., 15%) paid to LPs for the capital reserved.
+- **The Gas Tank**: A portion of the Protocol Fee funds a local **Gas Tank** in the protection contract, paying out **Sentinel Bounties** for automated rescues.
+- **Bidirectional Rebalancing**: Unlike static buffers, this model moves capital *in* to rescue and *out* to reclaim (refilling the buffer during market rallies).
+- **Emergency Backstop**: If the buffer is exhausted, the model triggers an **Auto-Refill Flash Swap** (deleveraging) to keep the loan alive.
 
 ### Flow Diagram
 
@@ -55,30 +56,26 @@ In this model, the pool manager sets the pricing parameters, and borrowers buy p
 sequenceDiagram
     participant B as Borrower
     participant UP as UnderwriterPool Contract
-    participant GB as New GhostBuffer
+    participant PC as Protection Contract (Smart Wallet)
     
-    Note over UP: Manager sets PricingParams
-    B->>UP: getPrice(Amount A, Duration D)
-    UP-->>B: Premium P
-    B->>UP: buyProtection(Amount A, Duration D) + Premium P
-    UP->>GB: Deploy & Fund (Amount A)
-    Note over GB: Status: ACTIVATED (Instant)
-    UP-->>UP: Premium P added to Pool Assets
-    Note right of UP: Share price increases for stakers
+    B->>UP: buyProtection(Amount A, Duration D)
+    Note over UP: Calculates Protocol Fee + APR Premium
+    UP->>PC: Deploy & Fund Gas Tank + GhostBuffer
+    Note over PC: Status: ACTIVE (Band: 1.10 - 1.15 - 1.20)
+    UP-->>UP: APR Premium added to Pool Assets
 ```
 
 ---
 
 ## Model Comparison
 
-| Feature | Manual Underwriting | Instant Liquidity |
+| Feature | Manual Underwriting | Instant Liquidity (Band Model) |
 | :--- | :--- | :--- |
-| **Price Setter** | Borrower (via Premium Offer) | Pool Manager (via Pricing Model) |
-| **HF Selection** | User-defined (UX slabs common) | Pool-defined (Standardized slabs) |
-| **Funding Time** | Variable (Fill Duration) | Instant |
-| **Certainty** | Conditional (Fill or Kill) | High (Guaranteed if Pool has liquidity) |
-| **Manager Role** | Passive/Selective selection | Active pricing & automated sales |
-| **Best For** | Bespoke loans, riskier assets | Fast-moving markets, standard loans |
+| **Price Setter** | Borrower (Offer) | Pool Manager (Market Rates) |
+| **Fee Structure** | Single Premium | **Dual-Fee** (Protocol + APR) |
+| **Automation** | Passive (Trigger only) | **Active** (Rebalance + Backstop) |
+| **Gas Handling** | Sentinel-paid (Speculative) | **Gas Tank** (Bounty Protected) |
+| **Best For** | Long-tail / Illiquid assets | Mainstream CDP Efficiency (Maker/Aave) |
 
 ---
 

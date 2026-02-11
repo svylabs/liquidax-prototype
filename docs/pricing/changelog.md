@@ -67,3 +67,8 @@ This document tracks the code-level changes implemented to accommodate the Healt
 *   Quantified **Alice's Net Cost**, factoring in yield from unlocked capital (32% liquidity gain).
 *   Addressed the **Race Condition** liquidation risk and protocol-level mitigations.
 *   Projected a **$18M ARR** for the protocol based on a $1B SOM adoptation.
+
+### [NEW] [faq.md](../../docs/pricing/faq.md)
+*   Created a project FAQ addressing common technical and economic questions.
+*   Detailed the definition of **Dynamic First-Loss Capital Buffers**.
+*   Explained the **Sentinel Bounty Model** and the **Dual-Fee** rationale.
