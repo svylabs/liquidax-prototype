@@ -1,5 +1,5 @@
 // import { ethers } from "hardhat";
-import { parseArgs, log, loadScenario, saveScenario, ActorData } from "./actor-utils";
+import { parseArgs, log, loadScenario, saveScenario, ActorData, getWallet } from "./actor-utils";
 
 interface CreateActorArgs {
     name: string;
@@ -54,6 +54,54 @@ export async function createActor(params: CreateActorArgs) {
     };
 }
 
+interface DeployPoolArgs {
+    scenario: string;
+    manager?: string;
+}
+
+export async function deployUnderwriterPool(params: DeployPoolArgs) {
+    const { ethers } = require("hardhat");
+    const { scenario: scenarioPath, manager: managerName } = params;
+
+    const scenario = loadScenario(scenarioPath);
+    let managerWallet;
+    if (managerName) {
+        const managerActor = scenario.actors.find((a: any) => a.name === managerName);
+        if (managerActor) managerWallet = await getWallet(managerActor.privateKey);
+    }
+    if (!managerWallet) managerWallet = await getWallet();
+
+    const managerAddr = await managerWallet.getAddress();
+    log.info(`Deploying UnderwriterPool with manager ${managerAddr}...`);
+
+    const PoolFactory = await ethers.getContractFactory("UnderwriterPool", managerWallet);
+    const pool = await PoolFactory.deploy(managerAddr);
+    await pool.waitForDeployment();
+    const poolAddr = await pool.getAddress();
+
+    log.success(`UnderwriterPool deployed at: ${poolAddr}`);
+
+    // Set default pricing params
+    log.info("Setting default pricing parameters...");
+    // base, duration, collateralRate (bps), optimalUtil (bps), surge (bps)
+    const tx = await pool.setPricingParams(
+        ethers.parseEther("0.01"), // Base
+        ethers.parseEther("0.001"), // Duration (per day)
+        200,                        // 2% collateral rate
+        8000,                       // 80% optimal utilization
+        5000                        // 50% surge
+    );
+    await tx.wait();
+
+    scenario.system = {
+        ...scenario.system,
+        underwriterPool: poolAddr
+    };
+    saveScenario(scenarioPath, scenario);
+
+    return { poolAddr, txHash: tx.hash };
+}
+
 export const actions: Record<string, (args: string[]) => Promise<any>> = {
     "create-actor": async (args: string[]) => {
         const params = parseArgs(args);
@@ -62,6 +110,13 @@ export const actions: Record<string, (args: string[]) => Promise<any>> = {
             role: params.role,
             funding: params.funding,
             scenario: params.scenario
+        });
+    },
+    "deploy-pool": async (args: string[]) => {
+        const params = parseArgs(args);
+        return deployUnderwriterPool({
+            scenario: params.scenario,
+            manager: params.manager
         });
     }
 };

@@ -20,9 +20,11 @@ contract UnderwriterPool is ReentrancyGuard {
 
     // --- Pricing Parameters ---
     struct PricingParams {
-        uint256 baseRate;       // Flat fee
-        uint256 durationRate;   // Fee per second
-        uint256 collateralRate; // Fee per ETH of collateral
+        uint256 baseRate;           // Flat fee
+        uint256 durationRate;       // Fee per second
+        uint256 collateralRate;     // Fee per ETH (basis points)
+        uint256 optimalUtilization; // Kink point (e.g. 8000 for 80%)
+        uint256 surgeRate;          // Multiplier after kink (basis points)
     }
     PricingParams public pricingParams;
 
@@ -87,27 +89,88 @@ contract UnderwriterPool is ReentrancyGuard {
     /**
      * @dev Manager sets pricing parameters for instant liquidity.
      */
-    function setPricingParams(uint256 _baseRate, uint256 _durationRate, uint256 _collateralRate) external {
+    function setPricingParams(
+        uint256 _baseRate, 
+        uint256 _durationRate, 
+        uint256 _collateralRate,
+        uint256 _optimalUtilization,
+        uint256 _surgeRate
+    ) external {
         require(msg.sender == manager, "Only manager");
-        pricingParams = PricingParams(_baseRate, _durationRate, _collateralRate);
+        pricingParams = PricingParams(_baseRate, _durationRate, _collateralRate, _optimalUtilization, _surgeRate);
         emit PricingParamsUpdated(_baseRate, _durationRate, _collateralRate);
     }
 
     /**
-     * @dev Calculates premium for a given collateral amount and duration.
+     * @dev Calculates the precise ETH needed to survival N drops between HF 1.10 and 1.15.
+     * Logic: Injection = (0.05 * Debt) / (Price * LTV_Threshold).
      */
-    function getPrice(uint256 _amount, uint256 _duration) public view returns (uint256) {
-        return pricingParams.baseRate + 
-               ((pricingParams.durationRate * _duration) / 1 days) + 
-               ((pricingParams.collateralRate * _amount) / 10000); // 10000 = 100% (basis points)
+    function calculateSurvivalBuffer(
+        uint256 _debt, 
+        uint256 _price, 
+        uint256 _ltvThreshold, 
+        uint256 _drops
+    ) public pure returns (uint256 totalNeeded) {
+        uint256 currentPrice = _price;
+        // Each drop is a price decline of (1.10 / 1.15)
+        for (uint256 i = 0; i < _drops; i++) {
+            // Price at the moment of the i-th rescue
+            // For the 1st drop, we use the trigger price (Price * 1.10/1.15)
+            currentPrice = (currentPrice * 110) / 115;
+            
+            // Amount to move from 1.10 to 1.15 HF
+            // Math: (0.05 * Debt) / (currentPrice * ltvThreshold / 10000)
+            uint256 injection = (_debt * 500 * 1e18) / (currentPrice * _ltvThreshold);
+            totalNeeded += injection;
+        }
+    }
+
+    /**
+     * @dev Calculates premium for a given collateral amount and duration.
+     * Incorporates Utilization Surge and Health Factor Risk.
+     */
+    function getPrice(
+        uint256 _amount, 
+        uint256 _duration, 
+        uint256 _currentHF
+    ) public view returns (uint256) {
+        PricingParams memory p = pricingParams;
+        
+        // 1. Base + Duration
+        uint256 cost = p.baseRate + ((p.durationRate * _duration) / 1 days);
+        
+        // 2. Risk Multiplier (HF-based)
+        // If HF is high (e.g. 2.0), multiplier is low. If HF is 1.1, multiplier is high.
+        // Multiplier = 1 / (HF - 1.0) scaled. 
+        // For HF=1.1, 1/(0.1) = 10x. For HF=2.0, 1/(1.0) = 1x.
+        uint256 riskMultiplier = 1e18;
+        if (_currentHF > 1e18) {
+            riskMultiplier = (1e18 * 1e18) / (_currentHF - 1e18);
+        }
+
+        // 3. Utilization Surge
+        uint256 utilization = (deployedFunds * 10000) / totalAssets();
+        uint256 surgeMultiplier = 10000;
+        if (utilization > p.optimalUtilization) {
+            surgeMultiplier += ((utilization - p.optimalUtilization) * p.surgeRate) / 10000;
+        }
+
+        // 4. Final Collateral Premium
+        uint256 collateralPremium = (p.collateralRate * _amount * riskMultiplier * surgeMultiplier) / (10000 * 1e18 * 10000);
+        
+        return cost + collateralPremium;
     }
 
     /**
      * @dev Borrower buys instant protection.
      * Pool deploys a new GhostBuffer and funds it immediately.
      */
-    function buyProtection(uint256 _amount, uint256 _duration) external payable nonReentrant returns (address) {
-        uint256 price = getPrice(_amount, _duration);
+    function buyProtection(
+        uint256 _amount, 
+        uint256 _duration, 
+        uint256 _currentHF
+    ) external payable nonReentrant returns (address) {
+        uint256 price = getPrice(_amount, _duration, _currentHF);
         require(msg.value >= price, "Insufficient premium");
         
         // Check pool liquidity (excluding the premium just paid)

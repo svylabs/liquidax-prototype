@@ -14,4 +14,8 @@ interface IVat {
         uint256 ink,
         uint256 art
     );
+
+    function frob(bytes32, address, address, address, int256, int256) external;
+    function move(address, address, uint256) external;
+    function hope(address) external;
 }

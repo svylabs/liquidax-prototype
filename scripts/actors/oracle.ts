@@ -7,6 +7,7 @@ interface UpdatePriceArgs {
     price?: string;
     drop?: string;
     increase?: string;
+    scenario?: string;
 }
 
 export async function updatePrice(params: UpdatePriceArgs) {

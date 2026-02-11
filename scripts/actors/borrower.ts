@@ -249,6 +249,131 @@ export async function depositEth(params: BorrowerDepositEthArgs) {
 }
 
 
+interface BuyProtectionArgs {
+    actor: string;
+    scenario: string;
+    duration?: string;
+    drops?: string;
+}
+
+export async function buyProtection(params: BuyProtectionArgs) {
+    const { ethers } = require("hardhat");
+    const { actor: actorName, scenario: scenarioPath, duration = "30", drops = "3" } = params;
+
+    const scenario = loadScenario(scenarioPath);
+    const actor = getActor(scenario, actorName);
+    const poolAddr = (scenario as any).system?.underwriterPool;
+
+    if (!actor || !poolAddr) throw new Error("Actor or UnderwriterPool address not found");
+
+    const wallet = await getWallet(actor.privateKey);
+    const pool = await ethers.getContractAt([
+        "function getPrice(uint256,uint256,uint256) view returns (uint256)",
+        "function calculateSurvivalBuffer(uint256,uint256,uint256,uint256) view returns (uint256)",
+        "function buyProtection(uint256,uint256,uint256) payable returns (address)"
+    ], poolAddr, wallet);
+
+    // 1. Get current state for survival math
+    // We'll use a mocked/fixed version for prototype if full introspect is too heavy
+    const debtWei = ethers.parseEther(String(actor.state.daiBorrowed || "10000"));
+    const currentPrice = ethers.parseUnits("2500", 27); // Mocked for now, should pull from oracle
+    const ltv = 8000; // 80%
+
+    log.info(`Calculating survival buffer for ${drops} drops...`);
+    const bufferAmount = await pool.calculateSurvivalBuffer(debtWei, currentPrice, ltv, drops);
+    log.info(`Required Buffer: ${ethers.formatEther(bufferAmount)} ETH`);
+
+    // 2. Calculate Premium
+    const currentHF = ethers.parseEther("2.0"); // Mocked setup HF
+    const durationSec = Number(duration) * 86400;
+    const premium = await pool.getPrice(bufferAmount, durationSec, currentHF);
+    log.info(`Estimated Premium: ${ethers.formatEther(premium)} ETH`);
+
+    // 3. Buy Protection
+    log.info(`Buying protection from UnderwriterPool...`);
+    const tx = await pool.buyProtection(bufferAmount, durationSec, currentHF, { value: premium });
+    const receipt = await tx.wait();
+
+    // Capture GhostBuffer address from event or return
+    // Simple way: check receipt for Deployed event or just trust the next log
+    let ghostBufferAddr = "";
+    // In UnderwriterPool.sol: event Deployed(address indexed buffer, uint256 amount);
+    const poolInterface = new ethers.Interface(["event Deployed(address indexed buffer, uint256 amount)"]);
+    for (const l of receipt.logs) {
+        try {
+            const parsed = poolInterface.parseLog(l);
+            if (parsed?.name === "Deployed") {
+                ghostBufferAddr = parsed.args.buffer;
+            }
+        } catch (e) { }
+    }
+
+    log.success(`GhostBuffer deployed at: ${ghostBufferAddr}`);
+
+    updateScenarioActor(scenarioPath, actorName, (a) => {
+        a.state.ghostBufferAddr = ghostBufferAddr;
+        a.state.premiumPaid = ethers.formatEther(premium);
+    });
+
+    return {
+        ghostBufferAddr,
+        premium: ethers.formatEther(premium),
+        txHash: tx.hash
+    };
+}
+
+interface AuthorizeProtectorArgs {
+    actor: string;
+    scenario: string;
+    protectionAddr: string;
+    ghostBufferAddr: string;
+}
+
+export async function authorizeProtector(params: AuthorizeProtectorArgs) {
+    const { ethers } = require("hardhat");
+    const { actor: actorName, scenario: scenarioPath, protectionAddr, ghostBufferAddr } = params;
+
+    const scenario = loadScenario(scenarioPath);
+    const actor = getActor(scenario, actorName);
+    if (!actor) throw new Error(`Actor ${actorName} not found`);
+
+    const wallet = await getWallet(actor.privateKey);
+    const buffer = await ethers.getContractAt([
+        "function setProtector(address) external"
+    ], ghostBufferAddr, wallet);
+
+    log.info(`Alice authorizing Protector ${protectionAddr} on GhostBuffer ${ghostBufferAddr}...`);
+    const tx = await buffer.setProtector(protectionAddr);
+    await tx.wait();
+
+    log.success("Protector authorized successfully.");
+    return { txHash: tx.hash };
+}
+
+export async function refillVault(params: { actor: string, amount: string, scenario: string }) {
+    const { ethers } = require("hardhat");
+    const { actor: actorName, amount, scenario: scenarioPath } = params;
+
+    const scenario = loadScenario(scenarioPath);
+    const actor = getActor(scenario, actorName);
+    if (!actor) throw new Error(`Actor ${actorName} not found`);
+
+    const protectionAddr = actor.state.protectionAddr;
+    if (!protectionAddr) throw new Error("Protection address not found");
+
+    const wallet = await getWallet(actor.privateKey);
+    const protection = await ethers.getContractAt([
+        "function refillVault() external payable"
+    ], protectionAddr, wallet);
+
+    log.info(`Alice refilling vault ${actor.state.cdpId} with ${amount} ETH...`);
+    const tx = await protection.refillVault({ value: ethers.parseEther(amount) });
+    await tx.wait();
+
+    log.success("Vault refilled successfully.");
+    return { txHash: tx.hash };
+}
+
 export const actions: Record<string, (args: string[]) => Promise<any>> = {
     "open-vault": async (args: string[]) => {
         const params = parseArgs(args);
@@ -273,9 +398,27 @@ export const actions: Record<string, (args: string[]) => Promise<any>> = {
             actor: params.actor
         });
     },
-    "deposit-eth": async (args: string[]) => {
+    "buy-protection": async (args: string[]) => {
         const params = parseArgs(args);
-        return depositEth({
+        return buyProtection({
+            actor: params.actor,
+            scenario: params.scenario,
+            duration: params.duration,
+            drops: params.drops
+        });
+    },
+    "authorize-protector": async (args: string[]) => {
+        const params = parseArgs(args);
+        return authorizeProtector({
+            actor: params.actor,
+            scenario: params.scenario,
+            protectionAddr: params.protectionAddr,
+            ghostBufferAddr: params.ghostBufferAddr
+        });
+    },
+    "refill-vault": async (args: string[]) => {
+        const params = parseArgs(args);
+        return refillVault({
             actor: params.actor,
             amount: params.amount,
             scenario: params.scenario

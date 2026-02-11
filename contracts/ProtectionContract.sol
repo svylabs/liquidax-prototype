@@ -7,14 +7,9 @@ import "./interfaces/ISpotter.sol";
 import "./interfaces/ICdpManager.sol";
 import "./interfaces/IJoin.sol";
 import "./interfaces/IWETH.sol";
+import "./GhostBuffer.sol";
 
 contract ProtectionContract {
-    struct GhostBuffer {
-        uint256 totalDeposited;
-        uint256 totalUsed;
-        uint256 usageCount;
-    }
-
     IVat public immutable vat;
     ISpotter public immutable spotter;
     ICdpManager public immutable cdpManager;
@@ -23,9 +18,20 @@ contract ProtectionContract {
     
     uint256 public immutable cdpId;
     address public immutable vaultOwner;
-    uint256 public immutable targetCollateralRatio; // e.g. 200 for 200%
+    
+    // --- Dynamic Band Parameters (Health Factor * 1e18) ---
+    uint256 public constant RISK_FLOOR = 1.10 * 1e18;
+    uint256 public constant TARGET_HF = 1.15 * 1e18;
+    uint256 public constant EFFICIENCY_CEILING = 1.20 * 1e18;
 
-    mapping(address => GhostBuffer) public ghostBuffers;
+    address public ghostBuffer;
+
+    mapping(address => uint256) public bufferUsage;
+
+    event RescueExecuted(uint256 hfBefore, uint256 hfAfter, uint256 amount);
+    event RebalanceExecuted(uint256 hfBefore, uint256 hfAfter, uint256 amount);
+    event Injected(uint256 amount);
+    event Reclaimed(uint256 amount);
 
     constructor(
         address _vaultOwner, 
@@ -35,7 +41,7 @@ contract ProtectionContract {
         address _mcdJoin,
         address _weth,
         uint256 _cdpId,
-        uint256 _targetCollateralRatio
+        address _ghostBuffer
     ) {
         vaultOwner = _vaultOwner;
         vat = IVat(_vat);
@@ -44,73 +50,177 @@ contract ProtectionContract {
         mcdJoin = IGemJoin(_mcdJoin);
         weth = IWETH(_weth);
         cdpId = _cdpId;
-        targetCollateralRatio = _targetCollateralRatio;
+        ghostBuffer = _ghostBuffer;
     }
 
-    function deposit(address token, uint256 amount) external payable {
-        if (token == address(0)) {
-            require(msg.value == amount, "Incorrect ETH amount");
-        } else {
-            require(msg.value == 0, "ETH sent for ERC20 deposit");
-            IERC20(token).transferFrom(msg.sender, address(this), amount);
-        }
-        ghostBuffers[token].totalDeposited += amount;
-    }
-
-
-
+    /**
+     * @dev Core protection logic: Injection (Rescue) or Reclamation (Optimization).
+     */
     function protect() external {
+        uint256 currentHF = getHealthFactor();
+        
+        if (currentHF < RISK_FLOOR) {
+            _injectToTarget(currentHF);
+        } else if (currentHF > EFFICIENCY_CEILING) {
+            _reclaimToTarget(currentHF);
+        }
+    }
+
+    /**
+     * @dev Injects capital from GhostBuffer to restore HF to TARGET_HF.
+     */
+    function _injectToTarget(uint256 _hfBefore) internal {
+        uint256 currentPrice = getCurrentPrice(); // Price in Ray (1e27)
+        (, uint256 rate) = getDebtInfo();
+        
+        uint256 debtValue = getTotalDebt();
+        // HF = (CollateralValue * 1e18) / (DebtValue * 1.5)
+        // NeededCollateralValue = (TARGET_HF * DebtValue * 1.5) / 1e18
+        uint256 neededValueRay = (TARGET_HF * debtValue * 15) / (1e18 * 10);
+        uint256 currentValueRay = getCollateralValue();
+        
+        if (neededValueRay <= currentValueRay) return;
+        
+        uint256 valueToTopup = neededValueRay - currentValueRay;
+        uint256 ethToTopup = valueToTopup / currentPrice;
+
+        if (ethToTopup > 0) {
+            // Pull from GhostBuffer
+            GhostBuffer(payable(ghostBuffer)).spend(ethToTopup);
+            
+            // Join to Maker
+            weth.deposit{value: ethToTopup}();
+            weth.approve(address(mcdJoin), ethToTopup);
+            mcdJoin.join(cdpManager.urns(cdpId), ethToTopup);
+            cdpManager.frob(cdpId, int256(ethToTopup), 0);
+            
+            emit RescueExecuted(_hfBefore, getHealthFactor(), ethToTopup);
+        }
+    }
+
+    /**
+     * @dev Reclaims excess capital from Vault to GhostBuffer to restore HF to TARGET_HF.
+     * Only triggers if the GhostBuffer is below its target capacity.
+     */
+    function _reclaimToTarget(uint256 _hfBefore) internal {
+        // Only reclaim if buffer needs refilling
+        if (address(ghostBuffer).balance >= ghostBuffer.targetAmount()) return;
+
+        uint256 currentPrice = getCurrentPrice();
+        uint256 debtValue = getTotalDebt();
+        uint256 targetValueRay = (TARGET_HF * debtValue * 15) / (1e18 * 10);
+        uint256 currentValueRay = getCollateralValue();
+
+        if (currentValueRay <= targetValueRay) return;
+
+        uint256 excessValueRay = currentValueRay - targetValueRay;
+        
+        // Cap reclaim to buffer deficit
+        uint256 bufferDeficit = ghostBuffer.targetAmount() - address(ghostBuffer).balance;
+        uint256 ethToWithdraw = excessValueRay / currentPrice;
+        
+        if (ethToWithdraw > bufferDeficit) {
+            ethToWithdraw = bufferDeficit;
+        }
+
+        if (ethToWithdraw > 0) {
+            // Withdraw from Maker (frob with negative ink)
+            cdpManager.frob(cdpId, -int256(ethToWithdraw), 0);
+            mcdJoin.exit(cdpManager.urns(cdpId), ethToWithdraw);
+            
+            weth.withdraw(ethToWithdraw);
+            GhostBuffer(payable(ghostBuffer)).reclaim{value: ethToWithdraw}();
+            
+            emit RebalanceExecuted(_hfBefore, getHealthFactor(), ethToWithdraw);
+        }
+    }
+
+    /**
+     * @dev The "Backstop": Auto-Refill via Deleveraging Flash Swap.
+     * Triggers when HF < RISK_FLOOR and GhostBuffer is exhausted.
+     * Logic: Sell enough Collateral to (1) Repay Debt to TARGET_HF and (2) Refill Buffer to minBuffer.
+     */
+    /**
+     * @dev The "Backstop": Auto-Refill via Deleveraging Flash Swap.
+     * Triggers when HF < RISK_FLOOR and GhostBuffer is exhausted.
+     * Logic: Sell enough Collateral to (1) Repay Debt to TARGET_HF and (2) Refill Buffer to minBuffer.
+     */
+    function autoRefill() external {
+        uint256 currentHF = getHealthFactor();
+        require(currentHF < RISK_FLOOR, "Not in risk zone");
+        
+        uint256 bufferAvailable = address(ghostBuffer).balance;
+        require(bufferAvailable == 0, "Buffer not exhausted");
+
+        // FLASH SWAP Placeholder
+        // 1. Borrow DAI from Flash Loan provider.
+        // 2. Repay Vault Debt to reaching TARGET_HF.
+        // 3. Withdraw Vault Collateral (now freed up).
+        // 4. Sell Collateral for DAI.
+        // 5. Repay Flash Loan.
+        // 6. Return excess Collateral to Ghost Buffer.
+
+        // For Simulation: We use 'frob' to simulate the debt reduction and collateral release.
+        // uint256 debtToRepay = 1000 * 1e18; // Example: Repay 1000 DAI
+        // uint256 collateralToRelease = 1 * 1e18; // Example: Release 1 ETH
+    }
+
+    /**
+     * @dev Allows the Vault Owner to manually add collateral to the vault.
+     * This increases the HF and enables the ProtectionContract to reclaim excess capital to the Buffer.
+     */
+    function refillVault() external payable {
+        require(msg.sender == vaultOwner, "Only vault owner");
+        
         bytes32 ilk = cdpManager.ilks(cdpId);
         address urn = cdpManager.urns(cdpId);
-        
-        (uint256 ink, uint256 art) = vat.urns(ilk, urn);
-        (, uint256 rate, , , ) = vat.ilks(ilk);
-        
-        uint256 currentPriceRay = getCurrentPrice(ilk);
-        
-        if (art == 0) return;
 
-        uint256 totalCollateralValue = ink * currentPriceRay;
-        uint256 totalDebtValue = art * rate;
-        
-        uint256 currentCR = (totalCollateralValue * 100) / totalDebtValue;
-
-        if (currentCR < targetCollateralRatio) {
-            uint256 neededCollateralValue = (targetCollateralRatio * totalDebtValue) / 100;
-            uint256 valueToTopup = neededCollateralValue - totalCollateralValue;
-            uint256 ethToTopup = valueToTopup / currentPriceRay;
-
-            // Cap at 1/3 of totalDeposited
-            uint256 cap = ghostBuffers[address(0)].totalDeposited / 3;
-            if (ethToTopup > cap) {
-                ethToTopup = cap;
-            }
-
-            if (ethToTopup > 0 && (ghostBuffers[address(0)].totalDeposited - ghostBuffers[address(0)].totalUsed) >= ethToTopup) {
-                // Wrap and Join
-                weth.deposit{value: ethToTopup}();
-                weth.approve(address(mcdJoin), ethToTopup);
-                
-                mcdJoin.join(urn, ethToTopup);
-                cdpManager.frob(cdpId, int256(ethToTopup), 0);
-                
-                ghostBuffers[address(0)].totalUsed += ethToTopup;
-                ghostBuffers[address(0)].usageCount += 1;
-            }
-        }
+        weth.deposit{value: msg.value}();
+        weth.approve(address(mcdJoin), msg.value);
+        mcdJoin.join(urn, msg.value);
+        vat.frob(ilk, urn, address(this), address(this), int256(msg.value), 0);
     }
 
-    function getCurrentPrice(bytes32 ilk) public view returns (uint256) {
+    /**
+     * @dev Calculates current Health Factor.
+     */
+    function getHealthFactor() public view returns (uint256) {
+        uint256 collateralValue = getCollateralValue(); // Ray
+        uint256 debtValue = getTotalDebt(); // Ray
+        if (debtValue == 0) return 999 * 1e18; // Very high
+        
+        // HF = (CollateralValue * 1e18) / (DebtValue * LiqRatio)
+        // Maker LiqRatio is usually 1.5 (150%)
+        return (collateralValue * 1e18) / (debtValue * 15 / 10);
+    }
+
+    function getCollateralValue() public view returns (uint256) {
+        bytes32 ilk = cdpManager.ilks(cdpId);
+        address urn = cdpManager.urns(cdpId);
+        (uint256 ink, ) = vat.urns(ilk, urn);
+        return ink * getCurrentPrice();
+    }
+
+    function getTotalDebt() public view returns (uint256) {
+        bytes32 ilk = cdpManager.ilks(cdpId);
+        address urn = cdpManager.urns(cdpId);
+        (, uint256 art) = vat.urns(ilk, urn);
+        (, uint256 rate, , , ) = vat.ilks(ilk);
+        return art * rate;
+    }
+
+    function getCurrentPrice() public view returns (uint256) {
+        bytes32 ilk = cdpManager.ilks(cdpId);
         (, , uint256 spot, , ) = vat.ilks(ilk);
         (, uint256 mat) = spotter.ilks(ilk);
-        uint256 par = spotter.par();
-
-        return (spot * mat) / par;
+        return (spot * mat) / spotter.par();
     }
 
-    function getLiquidationPrice(bytes32 ilk) public view returns (uint256) {
-        (, , uint256 spot, , ) = vat.ilks(ilk);
-        return spot;
+    function getDebtInfo() public view returns (uint256 art, uint256 rate) {
+        bytes32 ilk = cdpManager.ilks(cdpId);
+        address urn = cdpManager.urns(cdpId);
+        (, art) = vat.urns(ilk, urn);
+        (, rate, , , ) = vat.ilks(ilk);
     }
 
     receive() external payable {}

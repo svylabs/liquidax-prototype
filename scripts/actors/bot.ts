@@ -11,14 +11,14 @@ import { IVAT_ABI, ICDP_MANAGER_ABI } from "../../test/abis";
 
 interface DeployProtectionArgs {
     borrower: string;
-    ratio?: string;
+    ghostBuffer?: string; // Address of deployed GhostBuffer
     actor?: string;
     scenario: string;
 }
 
 export async function deployProtection(params: DeployProtectionArgs) {
     const { ethers } = require("hardhat");
-    const { borrower: borrowerName, ratio: targetRatio = "200", actor: botName, scenario: scenarioPath } = params;
+    const { borrower: borrowerName, ghostBuffer: ghostBufferAddr, actor: botName, scenario: scenarioPath } = params;
 
     if (!borrowerName || !scenarioPath) {
         throw new Error("Missing borrower name or scenario path");
@@ -58,7 +58,7 @@ export async function deployProtection(params: DeployProtectionArgs) {
         MCD_JOIN_ETH_A,
         WETH,
         cdpId,
-        targetRatio
+        ghostBufferAddr
     );
     await protection.waitForDeployment();
     const protectionAddr = await protection.getAddress();
@@ -67,7 +67,7 @@ export async function deployProtection(params: DeployProtectionArgs) {
 
     updateScenarioActor(scenarioPath, borrowerName, (actor) => {
         actor.state.protectionAddr = protectionAddr;
-        actor.state.targetRatio = targetRatio;
+        actor.state.ghostBufferAddr = ghostBufferAddr;
     });
 
     return {
@@ -75,7 +75,7 @@ export async function deployProtection(params: DeployProtectionArgs) {
         actor: botName || "default",
         borrower: borrowerName,
         cdpId,
-        targetRatio,
+        ghostBufferAddr,
         txHash: protection.deploymentTransaction()?.hash
     };
 }
@@ -85,7 +85,7 @@ interface CheckCrArgs {
     scenario: string;
 }
 
-export async function checkCr(params: CheckCrArgs) {
+export async function checkHealth(params: CheckCrArgs) {
     const { ethers } = require("hardhat");
     const { borrower: borrowerName, scenario: scenarioPath } = params;
 
@@ -101,53 +101,42 @@ export async function checkCr(params: CheckCrArgs) {
     if (!protectionAddr) throw new Error(`Borrower ${borrowerName} does not have a protection contract`);
 
     const protection = await ethers.getContractAt([
-        "function vat() view returns (address)",
-        "function cdpManager() view returns (address)",
-        "function cdpId() view returns (uint256)",
-        "function targetCollateralRatio() view returns (uint256)",
-        "function getCurrentPrice(bytes32 ilk) view returns (uint256)"
+        "function getHealthFactor() view returns (uint256)",
+        "function RISK_FLOOR() view returns (uint256)",
+        "function TARGET_HF() view returns (uint256)",
+        "function EFFICIENCY_CEILING() view returns (uint256)",
+        "function getCurrentPrice() view returns (uint256)"
     ], protectionAddr);
 
-    const vatAddr = await protection.vat();
-    const managerAddr = await protection.cdpManager();
-    const cdpId = await protection.cdpId();
-    const targetRatio = await protection.targetCollateralRatio();
+    const hf = await protection.getHealthFactor();
+    const riskFloor = await protection.RISK_FLOOR();
+    const targetHF = await protection.TARGET_HF();
+    const ceiling = await protection.EFFICIENCY_CEILING();
+    const priceRay = await protection.getCurrentPrice();
 
-    const vat = await ethers.getContractAt(IVAT_ABI, vatAddr);
-    const manager = await ethers.getContractAt(ICDP_MANAGER_ABI, managerAddr);
-
-    const ilk = await manager.ilks(cdpId);
-    const urn = await manager.urns(cdpId);
-
-    const [ink, art] = await vat.urns(ilk, urn);
-    const [, rate] = await vat.ilks(ilk);
-    const priceRay = await (protection as any).getCurrentPrice(ilk);
-
-    const totalCollateralValue = BigInt(ink) * BigInt(priceRay);
-    const totalDebtValue = BigInt(art) * BigInt(rate);
-
-    let currentCR = 0n;
-    if (totalDebtValue > 0n) {
-        currentCR = (totalCollateralValue * 100n) / totalDebtValue;
-    }
-
+    const hfNum = Number(ethers.formatEther(hf));
+    const floorNum = Number(ethers.formatEther(riskFloor));
+    const targetNum = Number(ethers.formatEther(targetHF));
+    const ceilingNum = Number(ethers.formatEther(ceiling));
     const priceFormatted = ethers.formatUnits(priceRay, 27);
 
-    log.info(`--- Vault Status (${borrowerName}) ---`);
+    log.info(`--- Dynamic Band Status (${borrowerName}) ---`);
     log.info(`Current Price: $${Number(priceFormatted).toFixed(2)}`);
-    log.info(`Target CR: ${targetRatio}%`);
-    log.info(`Current CR: ${currentCR}%`);
+    log.info(`Current Health Factor: ${hfNum.toFixed(4)}`);
+    log.info(`Band: [Floor: ${floorNum}] < (Target: ${targetNum}) < [Ceiling: ${ceilingNum}]`);
 
-    if (currentCR < targetRatio) {
-        log.info(`⚠️  WARNING: Vault is below target ratio!`);
+    if (hfNum < floorNum) {
+        log.info(`⚠️  WARNING: Under-collateralized (In Band Risk Zone)`);
+    } else if (hfNum > ceilingNum) {
+        log.info(`💎  INFO: Over-collateralized (Efficiency Gain Point)`);
     } else {
-        log.success(`Vault is healthy.`);
+        log.success(`Loan is Optimal.`);
     }
 
     return {
         price: priceFormatted,
-        targetRatio: targetRatio.toString(),
-        currentCR: currentCR.toString()
+        hf: hfNum,
+        inRisk: hfNum < floorNum
     };
 }
 
@@ -178,16 +167,41 @@ export async function topup(params: TopupArgs) {
     log.info(`Bot ${botName || "default"} triggers protection for ${borrowerName}...`);
 
     const protection = await ethers.getContractAt([
-        "function protect() external"
+        "function protect() external",
+        "event RebalanceExecuted(uint256 hfBefore, uint256 hfAfter, uint256 amount)",
+        "event Injected(uint256 amount)",
+        "event Reclaimed(uint256 amount)"
     ], protectionAddr, wallet);
 
     const tx = await protection.protect();
-    await tx.wait();
+    const receipt = await tx.wait();
 
-    log.success(`Top-up transaction successful for ${borrowerName}!`);
+    let rebalanced = false;
+    for (const l of receipt.logs) {
+        try {
+            const parsed = protection.interface.parseLog(l);
+            if (parsed?.name === "RebalanceExecuted") {
+                const { hfBefore, hfAfter, amount } = parsed.args;
+                log.success(`Rebalance Executed: ${ethers.formatEther(hfBefore)} -> ${ethers.formatEther(hfAfter)}`);
+                log.info(`Amount moved: ${ethers.formatEther(amount)} ETH`);
+                rebalanced = true;
+            } else if (parsed?.name === "Injected") {
+                log.info(`>>> INJECTED: ${ethers.formatEther(parsed.args.amount)} ETH into Vault`);
+            } else if (parsed?.name === "Reclaimed") {
+                log.info(`<<< RECLAIMED: ${ethers.formatEther(parsed.args.amount)} ETH from Vault`);
+            }
+        } catch (e) { }
+    }
+
+    if (!rebalanced) {
+        log.info("No rebalance needed at current Health Factor.");
+    }
+
+    log.success(`Protection routine completed for ${borrowerName}.`);
 
     return {
-        txHash: tx.hash
+        txHash: tx.hash,
+        rebalanced
     };
 }
 
@@ -286,14 +300,14 @@ export const actions: Record<string, (args: string[]) => Promise<any>> = {
         const params = parseArgs(args);
         return deployProtection({
             borrower: params.borrower,
-            ratio: params.ratio,
+            ghostBuffer: params.ghostBuffer,
             actor: params.actor,
             scenario: params.scenario
         });
     },
-    "check-cr": async (args: string[]) => {
+    "check-health": async (args: string[]) => {
         const params = parseArgs(args);
-        return checkCr({
+        return checkHealth({
             borrower: params.borrower,
             scenario: params.scenario
         });

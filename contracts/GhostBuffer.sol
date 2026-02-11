@@ -17,6 +17,8 @@ contract GhostBuffer is ReentrancyGuard {
 
     uint256 public totalPremium;
     uint256 public totalCollateral;
+    uint256 public totalUsed;         // Track injections
+    address public protector;          // The ProtectionContract authorized to spend
     bool public isActivated;
 
     mapping(address => uint256) public underwriterCollateral;
@@ -113,7 +115,36 @@ contract GhostBuffer is ReentrancyGuard {
     }
 
     /**
-     * @dev Distributes the premium to underwriters in proportion to their contribution.
+     * @dev Sets the authorized protection contract.
+     */
+    function setProtector(address _protector) external {
+        require(msg.sender == borrower || msg.sender == protector, "Unauthorized");
+        protector = _protector;
+    }
+
+    /**
+     * @dev Allows the protector to spend the buffer for a rescue operation.
+     */
+    function spend(uint256 amount) external nonReentrant {
+        require(msg.sender == protector, "Only protector");
+        require(isActivated, "Not activated");
+        require(totalCollateral - totalUsed >= amount, "Insufficient buffer");
+
+        totalUsed += amount;
+        (bool success, ) = payable(protector).call{value: amount}("");
+        require(success, "Transfer failed");
+    }
+
+    /**
+     * @dev Allows the protector to return capital to the buffer (Reclamation).
+     */
+    function reclaim() external payable {
+        // Technically anyone can return funds, but we track it.
+        totalUsed = (msg.value <= totalUsed) ? totalUsed - msg.value : 0;
+    }
+
+    /**
+     * @dev Distributes the premium to underwriters.
      */
     function claimPremium() external nonReentrant {
         require(isActivated, "Buffer not activated");
