@@ -117,12 +117,11 @@ contract UnderwriterPool is ReentrancyGuard {
         // Collect premium (borrower must approve pool)
         asset.transferFrom(msg.sender, address(this), price);
         
-        // Check pool liquidity (the premium just paid is now part of balance, 
-        // but we need _amount extra from before the premium or including it)
+        // Check pool liquidity
         require(asset.balanceOf(address(this)) >= _amount, "Insufficient pool liquidity");
 
-        // Deploy new GhostBuffer
-        GhostBuffer buffer = new GhostBuffer(msg.sender, _duration, _amount, address(asset));
+        // Deploy new GhostBuffer with Instant model
+        GhostBuffer buffer = new GhostBuffer(msg.sender, _duration, _amount, address(asset), GhostBuffer.FundingModel.Instant);
         address bufferAddr = address(buffer);
 
         bufferBalances[bufferAddr] = _amount;

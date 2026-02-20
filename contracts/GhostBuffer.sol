@@ -12,16 +12,16 @@ import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
  * Now supports ERC20 tokens for the buffer.
  */
 contract GhostBuffer is ReentrancyGuard {
+    enum FundingModel { FillOrKill, Instant }
+    
     address public immutable borrower;
     uint256 public immutable fillDuration;
     uint256 public immutable minimumBuffer;
     uint256 public immutable activationDeadline;
     IERC20 public immutable asset;
+    FundingModel public immutable fundingModel;
 
-    uint256 public totalPremium; // Premium is still in ETH for this prototype, or we could change it to asset too.
-    // Let's keep premium in ETH for now as per original design, or change it to asset if preferred.
-    // Given the request, it's safer to keep ETH for premium but allow ERC20 for buffer.
-    
+    uint256 public totalPremium; 
     uint256 public totalBuffer;
     bool public isActivated;
 
@@ -39,7 +39,8 @@ contract GhostBuffer is ReentrancyGuard {
         address _borrower,
         uint256 _fillDuration,
         uint256 _minimumBuffer,
-        address _asset
+        address _asset,
+        FundingModel _fundingModel
     ) payable {
         require(_borrower != address(0), "Invalid borrower");
         require(_fillDuration > 0, "Duration must be > 0");
@@ -50,7 +51,11 @@ contract GhostBuffer is ReentrancyGuard {
         minimumBuffer = _minimumBuffer;
         activationDeadline = block.timestamp + _fillDuration;
         asset = IERC20(_asset);
+        fundingModel = _fundingModel;
         totalPremium = msg.value;
+
+        // Instant activation if Funder (pool) provides collateral via a wrapper or factory
+        // But here we usually expect a separate deposit() call.
     }
 
     /**

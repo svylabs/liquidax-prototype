@@ -79,6 +79,7 @@ describe("ProtectionContract Simulation (Debt Repayment)", function () {
         console.log("Current ETH Price:", price);
 
         const borrowAmount = (lockEth * BigInt(Math.floor(price))) / 2n; // 200% CR
+        console.log("Collateral Deposited:", ethers.formatEther(lockEth), "ETH");
         console.log("Borrowing (200% CR):", ethers.formatEther(borrowAmount), "DAI");
 
         const lockDrawCalldata = proxyActions.interface.encodeFunctionData("lockETHAndDraw", [
