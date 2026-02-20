@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
 
+import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
 /**
@@ -8,23 +9,28 @@ import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
  * @dev A liquidation protection buffer that can be funded by multiple underwriters.
  * Implements a "Fill or Kill" strategy where protection is only activated if 
  * a minimum buffer amount is reached within a specified duration.
+ * Now supports ERC20 tokens for the buffer.
  */
 contract GhostBuffer is ReentrancyGuard {
     address public immutable borrower;
     uint256 public immutable fillDuration;
     uint256 public immutable minimumBuffer;
     uint256 public immutable activationDeadline;
+    IERC20 public immutable asset;
 
-    uint256 public totalPremium;
-    uint256 public totalCollateral;
+    uint256 public totalPremium; // Premium is still in ETH for this prototype, or we could change it to asset too.
+    // Let's keep premium in ETH for now as per original design, or change it to asset if preferred.
+    // Given the request, it's safer to keep ETH for premium but allow ERC20 for buffer.
+    
+    uint256 public totalBuffer;
     bool public isActivated;
 
-    mapping(address => uint256) public underwriterCollateral;
+    mapping(address => uint256) public underwriterBufferContribution;
     mapping(address => uint256) public premiumClaimed;
     address[] public underwritersList;
 
     event Deposited(address indexed underwriter, uint256 amount);
-    event Activated(uint256 totalCollateral);
+    event Activated(uint256 totalBuffer);
     event Withdrawn(address indexed underwriter, uint256 amount);
     event PremiumIncreased(uint256 addition);
     event PremiumClaimed(address indexed underwriter, uint256 amount);
@@ -32,7 +38,8 @@ contract GhostBuffer is ReentrancyGuard {
     constructor(
         address _borrower,
         uint256 _fillDuration,
-        uint256 _minimumBuffer
+        uint256 _minimumBuffer,
+        address _asset
     ) payable {
         require(_borrower != address(0), "Invalid borrower");
         require(_fillDuration > 0, "Duration must be > 0");
@@ -42,35 +49,38 @@ contract GhostBuffer is ReentrancyGuard {
         fillDuration = _fillDuration;
         minimumBuffer = _minimumBuffer;
         activationDeadline = block.timestamp + _fillDuration;
+        asset = IERC20(_asset);
         totalPremium = msg.value;
     }
 
     /**
-     * @dev Allows underwriters (including the borrower) to deposit collateral.
+     * @dev Allows underwriters (including the borrower) to deposit asset.
      * Automatically activates the buffer if the minimum requirement is met.
      */
-    function deposit() external payable nonReentrant {
+    function deposit(uint256 amount) external nonReentrant {
         require(block.timestamp <= activationDeadline, "Funding period over");
         require(!isActivated, "Already activated");
-        require(msg.value > 0, "Amount must be > 0");
+        require(amount > 0, "Amount must be > 0");
 
-        if (underwriterCollateral[msg.sender] == 0) {
+        asset.transferFrom(msg.sender, address(this), amount);
+
+        if (underwriterBufferContribution[msg.sender] == 0) {
             underwritersList.push(msg.sender);
         }
 
-        underwriterCollateral[msg.sender] += msg.value;
-        totalCollateral += msg.value;
+        underwriterBufferContribution[msg.sender] += amount;
+        totalBuffer += amount;
 
-        emit Deposited(msg.sender, msg.value);
+        emit Deposited(msg.sender, amount);
 
-        if (totalCollateral >= minimumBuffer) {
+        if (totalBuffer >= minimumBuffer) {
             _activate();
         }
     }
 
     function _activate() internal {
         isActivated = true;
-        emit Activated(totalCollateral);
+        emit Activated(totalBuffer);
     }
 
     /**
@@ -79,32 +89,31 @@ contract GhostBuffer is ReentrancyGuard {
     function activate() external {
         require(!isActivated, "Already activated");
         require(block.timestamp <= activationDeadline, "Funding period over");
-        require(totalCollateral >= minimumBuffer, "Minimum buffer not met");
+        require(totalBuffer >= minimumBuffer, "Minimum buffer not met");
         _activate();
     }
 
     /**
-     * @dev Allows contributors to withdraw their collateral if the buffer failed to activate.
+     * @dev Allows contributors to withdraw their asset if the buffer failed to activate.
      * This is the "Kill" part of "Fill or Kill".
      */
     function withdraw() external nonReentrant {
         require(!isActivated, "Cannot withdraw from activated buffer");
         require(block.timestamp > activationDeadline, "Funding period not yet over");
         
-        uint256 amount = underwriterCollateral[msg.sender];
+        uint256 amount = underwriterBufferContribution[msg.sender];
         require(amount > 0, "Nothing to withdraw");
 
-        underwriterCollateral[msg.sender] = 0;
-        totalCollateral -= amount;
+        underwriterBufferContribution[msg.sender] = 0;
+        totalBuffer -= amount;
 
-        (bool success, ) = payable(msg.sender).call{value: amount}("");
-        require(success, "Transfer failed");
+        asset.transfer(msg.sender, amount);
         
         emit Withdrawn(msg.sender, amount);
     }
 
     /**
-     * @dev Allows the borrower to increase the premium to incentivize underwriters.
+     * @dev Allows the borrower to increase the premium (ETH) to incentivize underwriters.
      */
     function increasePremium() external payable {
         require(msg.sender == borrower, "Only borrower can increase premium");
@@ -117,10 +126,10 @@ contract GhostBuffer is ReentrancyGuard {
      */
     function claimPremium() external nonReentrant {
         require(isActivated, "Buffer not activated");
-        uint256 collateral = underwriterCollateral[msg.sender];
-        require(collateral > 0, "No collateral contribution");
+        uint256 contribution = underwriterBufferContribution[msg.sender];
+        require(contribution > 0, "No contribution");
 
-        uint256 totalShare = (totalPremium * collateral) / totalCollateral;
+        uint256 totalShare = (totalPremium * contribution) / totalBuffer;
         uint256 toClaim = totalShare - premiumClaimed[msg.sender];
 
         require(toClaim > 0, "No premium to claim");
@@ -148,25 +157,14 @@ contract GhostBuffer is ReentrancyGuard {
     }
 
     /**
-     * @dev Fallback to accept ETH.
+     * @dev Fallback to accept ETH for premiums.
      */
     receive() external payable {
         if (msg.sender == borrower) {
             totalPremium += msg.value;
             emit PremiumIncreased(msg.value);
-        } else if (block.timestamp <= activationDeadline && !isActivated) {
-            // Simplified deposit for ease of use via direct transfers
-            if (underwriterCollateral[msg.sender] == 0) {
-                underwritersList.push(msg.sender);
-            }
-            underwriterCollateral[msg.sender] += msg.value;
-            totalCollateral += msg.value;
-            emit Deposited(msg.sender, msg.value);
-            if (totalCollateral >= minimumBuffer) {
-                _activate();
-            }
         } else {
-            revert("Cannot deposit at this time");
+            revert("Only borrower can send ETH for premium");
         }
     }
 }

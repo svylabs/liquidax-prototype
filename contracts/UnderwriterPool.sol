@@ -11,6 +11,7 @@ import "./GhostBuffer.sol";
  */
 contract UnderwriterPool is ReentrancyGuard {
     address public immutable manager;
+    IERC20 public immutable asset;
     
     uint256 public totalShares;
     mapping(address => uint256) public shares;
@@ -22,7 +23,7 @@ contract UnderwriterPool is ReentrancyGuard {
     struct PricingParams {
         uint256 baseRate;       // Flat fee
         uint256 durationRate;   // Fee per second
-        uint256 collateralRate; // Fee per ETH of collateral
+        uint256 collateralRate; // Fee per unit of asset
     }
     PricingParams public pricingParams;
 
@@ -33,53 +34,56 @@ contract UnderwriterPool is ReentrancyGuard {
     event PremiumCollected(address indexed buffer, uint256 amount);
     event PricingParamsUpdated(uint256 baseRate, uint256 durationRate, uint256 collateralRate);
 
-    constructor(address _manager) {
+    constructor(address _manager, address _asset) {
         require(_manager != address(0), "Invalid manager");
+        require(_asset != address(0), "Invalid asset");
         manager = _manager;
+        asset = IERC20(_asset);
     }
 
     /**
      * @dev Returns the total assets managed by the pool (liquid + deployed).
      */
     function totalAssets() public view returns (uint256) {
-        return address(this).balance + deployedFunds;
+        return asset.balanceOf(address(this)) + deployedFunds;
     }
 
     /**
-     * @dev Users deposit ETH to get shares.
+     * @dev Users deposit asset to get shares.
      */
-    function deposit() external payable nonReentrant {
-        require(msg.value > 0, "Cannot deposit 0");
+    function deposit(uint256 amount) external nonReentrant {
+        require(amount > 0, "Cannot deposit 0");
         
-        uint256 currentAssets = totalAssets() - msg.value;
+        uint256 currentAssets = totalAssets();
+        
+        asset.transferFrom(msg.sender, address(this), amount);
+        
         uint256 sharesToMint;
-        
         if (totalShares == 0) {
-            sharesToMint = msg.value;
+            sharesToMint = amount;
         } else {
-            sharesToMint = (msg.value * totalShares) / currentAssets;
+            sharesToMint = (amount * totalShares) / currentAssets;
         }
         
         shares[msg.sender] += sharesToMint;
         totalShares += sharesToMint;
         
-        emit Staked(msg.sender, msg.value, sharesToMint);
+        emit Staked(msg.sender, amount, sharesToMint);
     }
 
     /**
-     * @dev Users burn shares to withdraw ETH. Fails if insufficient liquid ETH.
+     * @dev Users burn shares to withdraw asset. Fails if insufficient liquid assets.
      */
     function withdraw(uint256 _shares) external nonReentrant {
         require(_shares > 0 && shares[msg.sender] >= _shares, "Invalid shares");
         
         uint256 amountToReturn = (_shares * totalAssets()) / totalShares;
-        require(address(this).balance >= amountToReturn, "Insufficient liquidity");
+        require(asset.balanceOf(address(this)) >= amountToReturn, "Insufficient liquidity");
         
         shares[msg.sender] -= _shares;
         totalShares -= _shares;
         
-        (bool success, ) = payable(msg.sender).call{value: amountToReturn}("");
-        require(success, "Transfer failed");
+        asset.transfer(msg.sender, amountToReturn);
         
         emit Unstaked(msg.sender, amountToReturn, _shares);
     }
@@ -94,7 +98,7 @@ contract UnderwriterPool is ReentrancyGuard {
     }
 
     /**
-     * @dev Calculates premium for a given collateral amount and duration.
+     * @dev Calculates premium for a given buffer amount and duration.
      */
     function getPrice(uint256 _amount, uint256 _duration) public view returns (uint256) {
         return pricingParams.baseRate + 
@@ -105,30 +109,28 @@ contract UnderwriterPool is ReentrancyGuard {
     /**
      * @dev Borrower buys instant protection.
      * Pool deploys a new GhostBuffer and funds it immediately.
+     * Premium is paid in the same asset.
      */
-    function buyProtection(uint256 _amount, uint256 _duration) external payable nonReentrant returns (address) {
+    function buyProtection(uint256 _amount, uint256 _duration) external nonReentrant returns (address) {
         uint256 price = getPrice(_amount, _duration);
-        require(msg.value >= price, "Insufficient premium");
         
-        // Check pool liquidity (excluding the premium just paid)
-        require(address(this).balance - msg.value >= _amount, "Insufficient pool liquidity");
+        // Collect premium (borrower must approve pool)
+        asset.transferFrom(msg.sender, address(this), price);
+        
+        // Check pool liquidity (the premium just paid is now part of balance, 
+        // but we need _amount extra from before the premium or including it)
+        require(asset.balanceOf(address(this)) >= _amount, "Insufficient pool liquidity");
 
         // Deploy new GhostBuffer
-        GhostBuffer buffer = new GhostBuffer(msg.sender, _duration, _amount);
+        GhostBuffer buffer = new GhostBuffer(msg.sender, _duration, _amount, address(asset));
         address bufferAddr = address(buffer);
 
         bufferBalances[bufferAddr] = _amount;
         deployedFunds += _amount;
 
         // Fund the buffer
-        buffer.deposit{value: _amount}();
-
-        // Refund any excess premium
-        uint256 refund = msg.value - price;
-        if (refund > 0) {
-            (bool success, ) = payable(msg.sender).call{value: refund}("");
-            require(success, "Refund failed");
-        }
+        asset.approve(bufferAddr, _amount);
+        buffer.deposit(_amount);
 
         emit Deployed(bufferAddr, _amount);
         return bufferAddr;
@@ -139,12 +141,13 @@ contract UnderwriterPool is ReentrancyGuard {
      */
     function deploy(address _buffer, uint256 _amount) external nonReentrant {
         require(msg.sender == manager, "Only manager");
-        require(address(this).balance >= _amount, "Insufficient pool balance");
+        require(asset.balanceOf(address(this)) >= _amount, "Insufficient pool balance");
         
         bufferBalances[_buffer] += _amount;
         deployedFunds += _amount;
         
-        GhostBuffer(payable(_buffer)).deposit{value: _amount}();
+        asset.approve(_buffer, _amount);
+        GhostBuffer(payable(_buffer)).deposit(_amount);
         
         emit Deployed(_buffer, _amount);
     }
@@ -153,14 +156,12 @@ contract UnderwriterPool is ReentrancyGuard {
      * @dev Reclaims funds from a failed GhostBuffer ("Kill" event).
      */
     function reclaim(address _buffer) external nonReentrant {
-        uint256 initialBalance = address(this).balance;
+        uint256 initialBalance = asset.balanceOf(address(this));
         GhostBuffer(payable(_buffer)).withdraw();
-        uint256 regained = address(this).balance - initialBalance;
+        uint256 regained = asset.balanceOf(address(this)) - initialBalance;
         
         require(regained > 0, "No funds reclaimed");
         
-        // We might have joined multiple buffers, but we track per-buffer
-        // Note: In a production case, we'd need more robust tracking of partial fills or lost funds
         if (regained > bufferBalances[_buffer]) {
             deployedFunds -= bufferBalances[_buffer];
             bufferBalances[_buffer] = 0;
@@ -176,14 +177,12 @@ contract UnderwriterPool is ReentrancyGuard {
      * @dev Collects premium from an activated GhostBuffer.
      */
     function claimPremium(address _buffer) external nonReentrant {
-        uint256 initialBalance = address(this).balance;
+        uint256 initialBalance = asset.balanceOf(address(this));
         GhostBuffer(payable(_buffer)).claimPremium();
-        uint256 collected = address(this).balance - initialBalance;
+        uint256 collected = asset.balanceOf(address(this)) - initialBalance;
         
         require(collected > 0, "No premium collected");
         
         emit PremiumCollected(_buffer, collected);
     }
-
-    receive() external payable {}
 }
