@@ -68,17 +68,12 @@ describe("ProtectionContract Simulation (Debt Repayment)", function () {
         // 2. User borrows DAI
         const lockEth = ethers.parseEther("20");
 
-        // Check current price to set a reasonable borrow
-        const PriceFactory = await ethers.getContractFactory("ProtectionContract");
-        const triggerHF = ethers.parseUnits("1.1", 18);
-        const targetHF = ethers.parseUnits("1.2", 18);
-
-        const dummy = await PriceFactory.deploy(userAddr, MCD_VAT, MCD_SPOTTER, CDP_MANAGER, MCD_JOIN_DAI, DAI, cdpId, triggerHF, targetHF);
-        const rayPrice = await dummy.getCurrentPrice(ILK_ETH_A);
-        const price = Number(rayPrice) / 1e27;
-        console.log("Current ETH Price:", price);
-
+        // 3. User borrows DAI
+        const dummyPrice = ethers.parseUnits("2000", 27); // Dummy for calculation
+        const price = Number(dummyPrice) / 1e27;
         const borrowAmount = (lockEth * BigInt(Math.floor(price))) / 2n; // 200% CR
+
+        console.log("Current ETH Price:", price);
         console.log("Collateral Deposited:", ethers.formatEther(lockEth), "ETH");
         console.log("Borrowing (200% CR):", ethers.formatEther(borrowAmount), "DAI");
 
@@ -87,21 +82,45 @@ describe("ProtectionContract Simulation (Debt Repayment)", function () {
         ]);
         await (await proxy.execute(PROXY_ACTIONS, lockDrawCalldata, { value: lockEth, gasLimit: 8_000_000n })).wait();
 
-        // 3. Liquidax deploys ProtectionContract
-        const protectionContract = await PriceFactory.connect(liquidax).deploy(
-            userAddr, MCD_VAT, MCD_SPOTTER, CDP_MANAGER, MCD_JOIN_DAI, DAI, cdpId, triggerHF, targetHF
+        // 4. Liquidax deploys MakerProtectionContract (which is its own GhostBuffer)
+        const MakerFactory = await ethers.getContractFactory("MakerProtectionContract");
+        const fillDuration = 3600;
+        const minBuffer = ethers.parseEther("10000");
+        const triggerHF = ethers.parseUnits("1.1", 18);
+        const targetHF = ethers.parseUnits("1.2", 18);
+
+        const protectionContract = await MakerFactory.connect(liquidax).deploy(
+            userAddr,
+            fillDuration,
+            minBuffer,
+            DAI,
+            0, // FillOrKill
+            MCD_VAT,
+            MCD_SPOTTER,
+            CDP_MANAGER,
+            MCD_JOIN_DAI,
+            cdpId,
+            triggerHF,
+            targetHF
         );
         await protectionContract.waitForDeployment();
         const protAddr = await protectionContract.getAddress();
 
-        // 4. User transfers Vault to ProtectionContract
+        // 5. User transfers Vault to ProtectionContract
         const giveCalldata = proxyActions.interface.encodeFunctionData("give", [CDP_MANAGER, cdpId, protAddr]);
         await (await proxy.execute(PROXY_ACTIONS, giveCalldata)).wait();
 
-        // 5. User funds GhostBuffer with DAI
-        const bufferDai = ethers.parseEther("10000"); // Increase buffer to 10k so 1/3 is 3.3k
-        await daiToken.approve(protAddr, bufferDai);
-        await (await protectionContract.connect(user).deposit(DAI, bufferDai)).wait();
+        // 6. User funds the contract directly (since it is the buffer)
+        console.log("\n--- Funding Buffer ---");
+        console.log("Buffer target:", ethers.formatEther(minBuffer), "DAI");
+        await daiToken.approve(protAddr, minBuffer);
+        await (await (protectionContract as any).connect(user).deposit(minBuffer)).wait();
+
+        const isActivated = await (protectionContract as any).isActivated();
+        const totalBuffer = await (protectionContract as any).totalBuffer();
+        console.log("Buffer total deposited:", ethers.formatEther(totalBuffer), "DAI");
+        console.log("Buffer activated:", isActivated);
+        expect(isActivated).to.be.true;
 
         const cdpManager = await ethers.getContractAt(ICDP_MANAGER_ABI, CDP_MANAGER, user);
         const urn = await cdpManager.urns(cdpId);
@@ -111,14 +130,14 @@ describe("ProtectionContract Simulation (Debt Repayment)", function () {
 
         async function calculateHF() {
             const state = await getVatState(ILK_ETH_A, urn);
-            const [, mat] = await spotter.ilks(ILK_ETH_A);
-            const currentPriceRay = await protectionContract.getCurrentPrice(ILK_ETH_A);
+            const [, mat] = await (spotter as any).ilks(ILK_ETH_A);
+            const currentPriceRay = await (protectionContract as any).getCurrentPrice(ILK_ETH_A);
 
             const totalCollateralValueRAD = state.ink * currentPriceRay;
             const totalDebtValueRAD = state.art * state.rate;
 
             // hf * 1e18 = (CollateralValue * 1e27 * 1e18) / (DebtValue * mat)
-            const hf = (totalCollateralValueRAD * 1000000000000000000000000000n * 1000000000000000000n) / (totalDebtValueRAD * mat);
+            const hf = (totalCollateralValueRAD * BigInt(1e27) * BigInt(1e18)) / (totalDebtValueRAD * mat);
             const hfScaled = hf / 100000000000000n;
             return Number(hfScaled) / 10000;
         }
@@ -128,8 +147,6 @@ describe("ProtectionContract Simulation (Debt Repayment)", function () {
         console.log("Initial HF:", hfValue.toFixed(4));
 
         // --- CRASH: -35% ---
-        // Current HF is ~1.33 if CR is 200 and mat is 1.5. 
-        // 1.33 * 0.8 = 1.06 (below 1.1)
         console.log("\n--- Simulating 35% crash ---");
         const stateInitial = await getVatState(ILK_ETH_A, urn);
         const crashFactor = 0.65;
@@ -145,7 +162,7 @@ describe("ProtectionContract Simulation (Debt Repayment)", function () {
 
         if (hfValue < 1.1) {
             console.log("Triggering protection...");
-            await (await protectionContract.connect(liquidax).protect()).wait();
+            await (await (protectionContract as any).connect(liquidax).protect()).wait();
         }
 
         const hfAfter = await calculateHF();
@@ -157,8 +174,8 @@ describe("ProtectionContract Simulation (Debt Repayment)", function () {
         expect(hfAfter).to.be.closeTo(1.2, 0.05, "Target HF should be around 1.2");
         expect(stateAfter.art).to.be.lt(stateInitial.art, "Debt should have decreased");
 
-        const buffer = await protectionContract.ghostBuffers(DAI);
-        console.log("GhostBuffer DAI Used:", ethers.formatEther(buffer.totalUsed), "DAI");
-        expect(buffer.totalUsed).to.be.gt(0n);
+        const totalUsed = await (protectionContract as any).totalUsed();
+        console.log("GhostBuffer DAI Used:", ethers.formatEther(totalUsed), "DAI");
+        expect(totalUsed).to.be.gt(0n);
     });
 });

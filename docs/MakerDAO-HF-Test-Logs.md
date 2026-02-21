@@ -11,18 +11,23 @@ This document contains the verification logs for the MakerDAO debt repayment mec
 
 ```text
   ProtectionContract Simulation (Debt Repayment)
-Current ETH Price: 1965.5
+Current ETH Price: 2000
 Collateral Deposited: 20.0 ETH
-Borrowing (200% CR): 19650.0 DAI
-Initial HF: 1.3796
+Borrowing (200% CR): 20000.0 DAI
+
+--- Funding Buffer ---
+Buffer target: 10000.0 DAI
+Buffer total deposited: 10000.0 DAI
+Buffer activated: true
+Initial HF: 1.3534
 
 --- Simulating 35% crash ---
-HF after crash: 0.8967
+HF after crash: 0.8797
 Triggering protection...
-HF after protection: 1.1999
-Art after protection: 11153126862851244094239
-GhostBuffer DAI Used: 4965.229885057471587325 DAI
-    ✔ simulates price crashes and verifies DAI debt repayment (4689ms)
+HF after protection: 1.2000
+Art after protection: 11134926965511474913322
+GhostBuffer DAI Used: 5337.487378931688842913 DAI
+    ✔ simulates price crashes and verifies DAI debt repayment (4019ms)
 
   1 passing (7s)
 ```

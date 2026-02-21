@@ -25,9 +25,13 @@ contract GhostBuffer is ReentrancyGuard {
     uint256 public totalBuffer;
     bool public isActivated;
 
-    mapping(address => uint256) public underwriterBufferContribution;
+    mapping(address => uint256) internal underwriterBufferContribution;
     mapping(address => uint256) public premiumClaimed;
     address[] public underwritersList;
+    uint256 public totalUsed;
+
+    error BufferNotActivated();
+    error InsufficientBuffer();
 
     event Deposited(address indexed underwriter, uint256 amount);
     event Activated(uint256 totalBuffer);
@@ -144,6 +148,20 @@ contract GhostBuffer is ReentrancyGuard {
         require(success, "Transfer failed");
 
         emit PremiumClaimed(msg.sender, toClaim);
+    }
+
+    /**
+     * @dev Internal helper for derived protection contracts to pull assets.
+     */
+    function _pullFunds(uint256 amount) internal {
+        if (!isActivated) revert BufferNotActivated();
+        if (totalBuffer - totalUsed < amount) revert InsufficientBuffer();
+        
+        totalUsed += amount;
+    }
+
+    function getUnderwriterContribution(address underwriter) external view returns (uint256) {
+        return underwriterBufferContribution[underwriter];
     }
 
     /**

@@ -107,32 +107,31 @@ contract UnderwriterPool is ReentrancyGuard {
     }
 
     /**
-     * @dev Borrower buys instant protection.
-     * Pool deploys a new GhostBuffer and funds it immediately.
-     * Premium is paid in the same asset.
+     * @dev Borrower buys instant protection for an existing GhostBuffer (e.g., MakerProtectionContract).
+     * Pool funds it immediately.
      */
-    function buyProtection(uint256 _amount, uint256 _duration) external nonReentrant returns (address) {
-        uint256 price = getPrice(_amount, _duration);
-        
+    function fundProtection(address _buffer, uint256 _amount) external nonReentrant {
         // Collect premium (borrower must approve pool)
+        // For simplicity in this demo, we'll assume the premium calculation is handled or fixed.
+        // Actually, let's keep the pricing logic if possible.
+        // But GhostBuffer has a fillDuration and minimumBuffer which we can use.
+        GhostBuffer buffer = GhostBuffer(payable(_buffer));
+        require(buffer.borrower() == msg.sender, "Only borrower can buy protection");
+        require(buffer.minimumBuffer() == _amount, "Amount mismatch");
+        require(!buffer.isActivated(), "Buffer already active");
+
+        uint256 price = getPrice(_amount, buffer.fillDuration());
         asset.transferFrom(msg.sender, address(this), price);
         
-        // Check pool liquidity
         require(asset.balanceOf(address(this)) >= _amount, "Insufficient pool liquidity");
 
-        // Deploy new GhostBuffer with Instant model
-        GhostBuffer buffer = new GhostBuffer(msg.sender, _duration, _amount, address(asset), GhostBuffer.FundingModel.Instant);
-        address bufferAddr = address(buffer);
-
-        bufferBalances[bufferAddr] = _amount;
+        bufferBalances[_buffer] = _amount;
         deployedFunds += _amount;
 
-        // Fund the buffer
-        asset.approve(bufferAddr, _amount);
+        asset.approve(_buffer, _amount);
         buffer.deposit(_amount);
 
-        emit Deployed(bufferAddr, _amount);
-        return bufferAddr;
+        emit Deployed(_buffer, _amount);
     }
 
     /**
