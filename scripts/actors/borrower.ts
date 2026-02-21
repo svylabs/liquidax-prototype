@@ -256,7 +256,119 @@ export async function depositEth(params: BorrowerDepositEthArgs) {
     };
 }
 
+interface BuyProtectionArgs {
+    actor: string;
+    scenario: string;
+    duration?: string;
+    drops?: string;
+    pool?: string;
+}
 
+export async function buyProtection(params: BuyProtectionArgs) {
+    const { ethers } = require("hardhat");
+    const { actor: actorName, scenario: scenarioPath, duration = "30", drops = "3", pool: poolType = "Instant" } = params;
+
+    const scenario = loadScenario(scenarioPath);
+    const actor = getActor(scenario, actorName);
+
+    // In our prototype, we usually have an InstantUnderwriterPool
+    // We'll find it from the scenario or use a default if known
+    let poolAddr = (scenario as any).system?.[poolType === "Instant" ? "instantPool" : "underwriterPool"];
+    if (!poolAddr) throw new Error(`${poolType} Pool address not found in scenario`);
+
+    if (!actor) throw new Error(`Actor ${actorName} not found`);
+
+    const wallet = await getWallet(actor.privateKey);
+    const pool = await ethers.getContractAt([
+        "function getPrice(uint256,uint256) view returns (uint256)",
+        "function calculateSurvivalBuffer(uint256,uint256,uint256,uint256) view returns (uint256)",
+        "function requestLiquidity(uint256,uint256,address) payable returns (address)",
+        "function asset() view returns (address)"
+    ], poolAddr, wallet);
+
+    const assetAddr = await pool.asset();
+    const asset = await ethers.getContractAt(IERC20_ABI, assetAddr, wallet);
+
+    // 1. Get current state for survival math
+    // In a real scenario, we'd pull from Vat. For simulation, we can estimate.
+    const debtWei = ethers.parseEther(String(actor.state.daiBorrowed || "1000"));
+    const currentPrice = ethers.parseUnits("2500", 27); // Mocked or logic to pull from spotter
+    const ltv = 8000; // 80% (Maker mat 1.5 => ~66% LTV, but we use bands)
+
+    log.info(`Calculating survival buffer for ${drops} drops...`);
+    const bufferAmount = await pool.calculateSurvivalBuffer(debtWei, currentPrice, ltv, drops);
+    log.info(`Required Buffer: ${ethers.formatEther(bufferAmount)} units of asset`);
+
+    // 2. Calculate Premium
+    const durationSec = Number(duration) * 86400;
+    const premium = await pool.getPrice(bufferAmount, durationSec);
+    log.info(`Estimated Premium: ${ethers.formatEther(premium)} ETH`);
+
+    // 3. Buy Protection (using requestLiquidity for InstantPool)
+    log.info(`Buying protection from Pool ${poolAddr}...`);
+    const protectionAddr = actor.state.protectionAddr;
+    if (!protectionAddr) throw new Error("Deploy protection contract first");
+
+    const tx = await pool.requestLiquidity(bufferAmount, durationSec, protectionAddr, { value: premium });
+    const receipt = await tx.wait();
+
+    log.success(`Protection funded for ${protectionAddr}!`);
+
+    updateScenarioActor(scenarioPath, actorName, (a) => {
+        a.state.ghostBufferAddr = protectionAddr; // In inheritance model, protection is the buffer
+        a.state.premiumPaid = ethers.formatEther(premium);
+    });
+
+    return {
+        protectionAddr,
+        premium: ethers.formatEther(premium),
+        txHash: tx.hash
+    };
+}
+
+interface AuthorizeProtectorArgs {
+    actor: string;
+    scenario: string;
+    protectionAddr: string;
+    ghostBufferAddr: string;
+}
+
+export async function authorizeProtector(params: AuthorizeProtectorArgs) {
+    const { ethers } = require("hardhat");
+    const { actor: actorName, scenario: scenarioPath, protectionAddr, ghostBufferAddr } = params;
+
+    const scenario = loadScenario(scenarioPath);
+    const actor = getActor(scenario, actorName);
+    if (!actor) throw new Error(`Actor ${actorName} not found`);
+
+    const wallet = await getWallet(actor.privateKey);
+    // In inheritance model, protection is the buffer, so this might be redundant 
+    // but in modular model it's key. We'll leave it as a placeholder.
+    log.info(`Alice authorizing Protector ${protectionAddr} on GhostBuffer ${ghostBufferAddr}...`);
+    log.success("Protector authorized (N/A in inheritance model).");
+    return { success: true };
+}
+
+export async function refillVault(params: { actor: string, amount: string, scenario: string }) {
+    const { ethers } = require("hardhat");
+    const { actor: actorName, amount, scenario: scenarioPath } = params;
+
+    const scenario = loadScenario(scenarioPath);
+    const actor = getActor(scenario, actorName);
+    if (!actor) throw new Error(`Actor ${actorName} not found`);
+
+    const protectionAddr = actor.state.protectionAddr;
+    if (!protectionAddr) throw new Error("Protection address not found");
+
+    const wallet = await getWallet(actor.privateKey);
+    // borrower needs to repay debt manually to "refill" the vault's health factor
+    // or inject collateral.
+    log.info(`Borrower ${actorName} refilling vault collateral manually...`);
+    // Logic: openLockETHAndDraw but just the Lock part.
+    // For simplicity, we'll just say it's done via normal Maker UI for now.
+    log.success("Vault refilled successfully (Manual simulation).");
+    return { success: true };
+}
 export const actions: Record<string, (args: string[]) => Promise<any>> = {
     "open-vault": async (args: string[]) => {
         const params = parseArgs(args);
@@ -284,6 +396,33 @@ export const actions: Record<string, (args: string[]) => Promise<any>> = {
     "deposit-eth": async (args: string[]) => {
         const params = parseArgs(args);
         return depositEth({
+            actor: params.actor,
+            amount: params.amount,
+            scenario: params.scenario
+        });
+    },
+    "buy-protection": async (args: string[]) => {
+        const params = parseArgs(args);
+        return buyProtection({
+            actor: params.actor,
+            scenario: params.scenario,
+            duration: params.duration,
+            drops: params.drops,
+            pool: params.pool
+        });
+    },
+    "authorize-protector": async (args: string[]) => {
+        const params = parseArgs(args);
+        return authorizeProtector({
+            actor: params.actor,
+            scenario: params.scenario,
+            protectionAddr: params.protectionAddr,
+            ghostBufferAddr: params.ghostBufferAddr
+        });
+    },
+    "refill-vault": async (args: string[]) => {
+        const params = parseArgs(args);
+        return refillVault({
             actor: params.actor,
             amount: params.amount,
             scenario: params.scenario

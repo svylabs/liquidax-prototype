@@ -19,7 +19,13 @@ contract MakerProtectionContract is GhostBuffer {
     
     uint256 public immutable cdpId;
     uint256 public immutable triggerHF; // e.g. 1.1e18
-    uint256 public immutable targetHF;  // e.g. 1.2e18
+    uint256 public immutable targetHF;  // e.g. 1.25e18
+    uint256 public constant EFFICIENCY_CEILING = 1.35 * 1e18; // Reclaim if HF > 1.35
+
+    event RescueExecuted(uint256 hfBefore, uint256 hfAfter, uint256 amount);
+    event RebalanceExecuted(uint256 hfBefore, uint256 hfAfter, uint256 amount);
+    event Injected(uint256 amount);
+    event Reclaimed(uint256 amount);
 
     constructor(
         address _borrower,
@@ -45,78 +51,96 @@ contract MakerProtectionContract is GhostBuffer {
     }
 
     function protect() external nonReentrant {
+        uint256 currentHF = getHealthFactor();
+        
+        if (currentHF < triggerHF) {
+            _injectToTarget(currentHF);
+        } else if (currentHF > EFFICIENCY_CEILING) {
+            _reclaimToTarget(currentHF);
+        }
+    }
+
+    function getHealthFactor() public view returns (uint256) {
         bytes32 ilk = cdpManager.ilks(cdpId);
         address urn = cdpManager.urns(cdpId);
+        (uint256 ink, uint256 art) = vat.urns(ilk, urn);
+        (, uint256 rate, , , ) = vat.ilks(ilk);
+        (, uint256 mat) = spotter.ilks(ilk);
+        if (art == 0) return 999 * 1e18;
         
+        uint256 totalCollateralValueRAD = ink * getCurrentPrice(ilk);
+        uint256 totalDebtValueRAD = art * rate;
+        return (totalCollateralValueRAD * 1e18) / (totalDebtValueRAD * mat / 1e27);
+    }
+
+    function _injectToTarget(uint256 currentHF) internal {
+        bytes32 ilk = cdpManager.ilks(cdpId);
+        address urn = cdpManager.urns(cdpId);
         (uint256 ink, uint256 art) = vat.urns(ilk, urn);
         (, uint256 rate, , , ) = vat.ilks(ilk);
         (, uint256 mat) = spotter.ilks(ilk);
         
-        if (art == 0) return;
-
-        // RAD = 45 decimals
         uint256 totalCollateralValueRAD = ink * getCurrentPrice(ilk);
-        uint256 totalDebtValueRAD = art * rate;
+        uint256 targetDebtValueRAD = (totalCollateralValueRAD * 1e18) / (targetHF * mat / 1e27);
         
-        // HF = (CollateralValue / DebtValue / (mat / RAY)) * 1e18
-        uint256 currentHF = (totalCollateralValueRAD * 1e18) / (totalDebtValueRAD * mat / 1e27);
+        (, , , , uint256 dust) = vat.ilks(ilk);
+        if (targetDebtValueRAD < dust) targetDebtValueRAD = 0;
 
-        if (currentHF < triggerHF) {
-            uint256 targetDebtValueRAD = (totalCollateralValueRAD * 1e18) / (targetHF * mat / 1e27);
+        uint256 totalDebtValueRAD = art * rate;
+        if (totalDebtValueRAD <= targetDebtValueRAD) return;
+
+        uint256 daiToRepayRAD = totalDebtValueRAD - targetDebtValueRAD;
+        uint256 dart = daiToRepayRAD / rate;
+        if (dart == 0) return;
+
+        uint256 daiToPull = (dart * rate + 1e27 - 1) / 1e27;
+        uint256 available = totalBuffer - totalUsed;
+        if (daiToPull > available) {
+            daiToPull = available;
+            dart = (daiToPull * 1e27) / rate;
+        }
+
+        if (dart > 0) {
+            _pullFunds(daiToPull);
+            asset.approve(address(daiJoin), daiToPull);
+            daiJoin.join(urn, daiToPull);
+            cdpManager.frob(cdpId, 0, -int256(dart));
             
-            // Vat/dust check: if targetDebt < dust, we should target 0 or dust
-            (, , , , uint256 dust) = vat.ilks(ilk);
-            if (targetDebtValueRAD < dust) {
-                targetDebtValueRAD = 0; // Try to wipe
-            }
+            emit Injected(daiToPull);
+            emit RescueExecuted(currentHF, getHealthFactor(), daiToPull);
+        }
+    }
 
-            if (totalDebtValueRAD <= targetDebtValueRAD) return;
+    function _reclaimToTarget(uint256 currentHF) internal {
+        // Only reclaim if buffer needs refilling
+        uint256 currentBuffer = asset.balanceOf(address(this));
+        if (currentBuffer >= targetAmount) return;
 
-            uint256 daiToRepayRAD = totalDebtValueRAD - targetDebtValueRAD;
-            uint256 dart = daiToRepayRAD / rate;
+        bytes32 ilk = cdpManager.ilks(cdpId);
+        address urn = cdpManager.urns(cdpId);
+        (uint256 ink, uint256 art) = vat.urns(ilk, urn);
+        (, uint256 rate, , , ) = vat.ilks(ilk);
+        (, uint256 mat) = spotter.ilks(ilk);
+
+        uint256 totalCollateralValueRAD = ink * getCurrentPrice(ilk);
+        // We want to reduce collateral to reach targetHF (Optimization)
+        // targetCollateralValue = (targetHF * Debt * mat)
+        uint256 targetCollateralRAD = (targetHF * (art * rate) * mat) / (1e18 * 1e27);
+        
+        if (totalCollateralValueRAD <= targetCollateralRAD) return;
+
+        uint256 excessValueRAD = totalCollateralValueRAD - targetCollateralRAD;
+        uint256 ethToWithdraw = excessValueRAD / getCurrentPrice(ilk);
+        
+        uint256 deficit = targetAmount - currentBuffer;
+        if (ethToWithdraw > deficit) ethToWithdraw = deficit;
+
+        if (ethToWithdraw > 0) {
+            // Note: Reclaiming collateral from Maker requires drawing it out.
+            cdpManager.frob(cdpId, -int256(ethToWithdraw), 0);
             
-            if (dart == 0) return;
-
-            // Calculate exact DAI needed in WAD
-            uint256 radNeeded = dart * rate;
-            uint256 daiToPull = (radNeeded + 1e27 - 1) / 1e27;
-
-            // Cap at available buffer
-            uint256 available = totalBuffer - totalUsed;
-            if (daiToPull > available) {
-                daiToPull = available;
-                radNeeded = daiToPull * 1e27;
-                dart = radNeeded / rate;
-            }
-
-            // After capping, check dust again
-            // If remaining debt (totalDebt - radNeeded) is > 0 and < dust, we must reduce radNeeded
-            uint256 remainingDebtRAD = totalDebtValueRAD - (dart * rate);
-            if (remainingDebtRAD > 0 && remainingDebtRAD < dust) {
-                // We are in the dust zone. Must either repay more to hit 0, or repay less to stay at dust.
-                // Since we already capped by available buffer, we probably can't repay more.
-                // So we repay less to stay exactly at the dust limit.
-                if (totalDebtValueRAD > dust) {
-                    uint256 maxRepayRAD = totalDebtValueRAD - dust;
-                    dart = maxRepayRAD / rate;
-                    radNeeded = dart * rate;
-                    daiToPull = (radNeeded + 1e27 - 1) / 1e27;
-                } else {
-                    // Already below dust? (Should not happen normally but possible in edge cases)
-                    return;
-                }
-            }
-
-            if (dart > 0 && daiToPull > 0) {
-                _pullFunds(daiToPull);
-                
-                // Approve and Join DAI to the URN (matching DssProxyActions.wipe)
-                asset.approve(address(daiJoin), daiToPull);
-                daiJoin.join(urn, daiToPull);
-                
-                // Repay debt
-                cdpManager.frob(cdpId, 0, -int256(dart));
-            }
+            emit Reclaimed(ethToWithdraw);
+            emit RebalanceExecuted(currentHF, getHealthFactor(), ethToWithdraw);
         }
     }
 

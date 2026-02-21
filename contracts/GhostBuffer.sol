@@ -29,6 +29,7 @@ contract GhostBuffer is ReentrancyGuard {
     mapping(address => uint256) public premiumClaimed;
     address[] public underwritersList;
     uint256 public totalUsed;
+    uint256 public targetAmount; // The intended buffer capacity
 
     error BufferNotActivated();
     error InsufficientBuffer();
@@ -57,9 +58,7 @@ contract GhostBuffer is ReentrancyGuard {
         asset = IERC20(_asset);
         fundingModel = _fundingModel;
         totalPremium = msg.value;
-
-        // Instant activation if Funder (pool) provides collateral via a wrapper or factory
-        // But here we usually expect a separate deposit() call.
+        targetAmount = _minimumBuffer;
     }
 
     /**
@@ -158,6 +157,32 @@ contract GhostBuffer is ReentrancyGuard {
         if (totalBuffer - totalUsed < amount) revert InsufficientBuffer();
         
         totalUsed += amount;
+    }
+
+    /**
+     * @dev Allows authorized entities to spend buffer capital.
+     */
+    function spend(uint256 amount) external nonReentrant {
+        // In the modular model, this would transfer to an external contract.
+        // In this prototype's inheritance model, specialized logic is in the derived protect().
+        // We preserve this for architecture compatibility.
+        require(msg.sender == address(this), "Only self-authorized");
+        _pullFunds(amount);
+        asset.transfer(msg.sender, amount);
+    }
+
+    /**
+     * @dev Allows authorized entities to return capital to the buffer.
+     */
+    function reclaim(uint256 amount) external payable nonReentrant {
+        require(isActivated, "Buffer not activated");
+        asset.transferFrom(msg.sender, address(this), amount);
+        
+        if (amount > totalUsed) {
+            totalUsed = 0;
+        } else {
+            totalUsed -= amount;
+        }
     }
 
     function getUnderwriterContribution(address underwriter) external view returns (uint256) {

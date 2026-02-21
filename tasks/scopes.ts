@@ -1,6 +1,6 @@
 import { scope, task } from "hardhat/config";
 import { createActor } from "../scripts/actors/system";
-import { openVault, checkBalance, protectVault } from "../scripts/actors/borrower";
+import { openVault, checkBalance, protectVault, buyProtection, authorizeProtector, refillVault } from "../scripts/actors/borrower";
 import { deployProtection, topup, computeTopup } from "../scripts/actors/bot";
 import { updatePrice } from "../scripts/actors/oracle";
 import { introspectLoan } from "../scripts/actors/loan-introspect";
@@ -16,6 +16,7 @@ const oracleScope = scope("oracle", "Manage market data and price feeds");
 const morphoScope = scope("morpho", "Manage Morpho Blue positions and protection");
 const aaveScope = scope("aave", "Manage Aave V3 positions and protection");
 const compoundScope = scope("compound", "Manage Compound III positions and protection");
+const borrowerScope = scope("borrower", "Manage borrower-specific protection lifecycle (Band Model)");
 
 // --- Actor Scope ---
 
@@ -67,6 +68,39 @@ loanScope.task("reclaim", "Reclaim a vault if protection activation failed")
     .setAction(async (taskArgs) => {
         const { reclaimVault } = require("../scripts/actors/loan-reclaim");
         await reclaimVault(taskArgs);
+    });
+
+// --- Borrower Scope (Band Model specific) ---
+
+borrowerScope.task("buy", "Buy protection for a vault (Band Model)")
+    .addParam("actor", "Borrower name")
+    .addOptionalParam("duration", "Protection duration in days", "30")
+    .addOptionalParam("drops", "Number of price drops to survive", "3")
+    .addOptionalParam("pool", "Pool type (Instant, Underwriter)", "Instant")
+    .addParam("scenario", "Path to scenario JSON file")
+    .setAction(async (taskArgs) => {
+        await buyProtection(taskArgs);
+    });
+
+borrowerScope.task("refill", "Proactively refill vault collateral (Simulated)")
+    .addParam("actor", "Borrower name")
+    .addParam("amount", "Amount of ETH to inject")
+    .addParam("scenario", "Path to scenario JSON file")
+    .setAction(async (taskArgs) => {
+        await refillVault(taskArgs);
+    });
+
+borrowerScope.task("authorize", "Authorize a protector on the Ghost Buffer")
+    .addParam("actor", "Borrower name")
+    .addParam("protection", "Protection contract address")
+    .addParam("buffer", "Ghost Buffer address")
+    .addParam("scenario", "Path to scenario JSON file")
+    .setAction(async (taskArgs) => {
+        await authorizeProtector({
+            ...taskArgs,
+            protectionAddr: taskArgs.protection,
+            ghostBufferAddr: taskArgs.buffer
+        });
     });
 
 // --- Peglock Scope (Infrastructure) ---

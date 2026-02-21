@@ -21,21 +21,26 @@ export async function deployPool(params: PoolArgs) {
     const wallet = await getWallet(actor.privateKey);
     log.info(`Deploying InstantUnderwriterPool with manager ${actorName}...`);
 
+    const { MCD_VAT, MCD_SPOTTER } = require("../../test/addresses");
     const PoolFactory = await ethers.getContractFactory("InstantUnderwriterPool", wallet);
-    const pool = await PoolFactory.deploy(actor.address, DAI);
+    const pool = await PoolFactory.deploy(actor.address, DAI, MCD_VAT, MCD_SPOTTER);
     await pool.waitForDeployment();
     const poolAddr = await pool.getAddress();
 
-    // Set sane pricing params: 0.01 ETH base, 0 duration, 0 collateral for prototype
+    // Set sane pricing params: 0.01 ETH base, 0 duration, 15% APR, 80% optimal, 30% surge
     const baseRate = ethers.parseEther("0.01");
     const durationRate = 0n;
-    const collateralRate = 0n;
+    const poolAPR = 1500n;
+    const optimalUtilization = 8000n;
+    const surgeAPR = 30000n;
 
-    await pool.setPricingParams(baseRate, durationRate, collateralRate);
+    await pool.setPricingParams(baseRate, durationRate, poolAPR, optimalUtilization, surgeAPR);
 
     log.success(`InstantUnderwriterPool deployed at: ${poolAddr}`);
 
     scenario.parameters.poolAddr = poolAddr;
+    if (!scenario.system) scenario.system = {};
+    (scenario.system as any).instantPool = poolAddr;
     saveScenario(scenarioPath, scenario);
 
     return { poolAddr };

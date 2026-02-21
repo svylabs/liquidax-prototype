@@ -165,23 +165,29 @@ export async function checkHf(params: CheckHfArgs) {
     const priceFormatted = ethers.formatUnits(priceRay, 27);
     const hfFormatted = ethers.formatEther(currentHF);
 
+    const hfNum = Number(hfFormatted);
+    const triggerNum = Number(ethers.formatEther(triggerHF));
+    const ceilingNum = 1.35; // Standard EFFICIENCY_CEILING for prototype
+
     log.info(`--- Vault Status (${borrowerName}) ---`);
     log.info(`Current Price: $${Number(priceFormatted).toFixed(2)}`);
-    log.info(`Trigger HF: ${ethers.formatEther(triggerHF)}`);
-    log.info(`Target HF: ${ethers.formatEther(targetHF)}`);
-    log.info(`Current HF: ${Number(hfFormatted).toFixed(4)}`);
+    log.info(`Band: [Floor: ${triggerNum.toFixed(2)}] < (Target: ${Number(ethers.formatEther(targetHF)).toFixed(2)}) < [Ceiling: ${ceilingNum.toFixed(2)}]`);
+    log.info(`Current HF: ${hfNum.toFixed(4)}`);
 
-    if (currentHF < triggerHF) {
-        log.info(`⚠️  WARNING: Vault is below trigger Health Factor!`);
+    if (hfNum < triggerNum) {
+        log.info(`⚠️  WARNING: Under-collateralized (In Risk Zone)`);
+    } else if (hfNum > ceilingNum) {
+        log.info(`💎  INFO: Over-collateralized (Efficiency Gain Point)`);
     } else {
-        log.success(`Vault is healthy.`);
+        log.success(`Loan is Optimal (Safety Zone).`);
     }
 
     return {
         price: priceFormatted,
         triggerHF: ethers.formatEther(triggerHF),
         targetHF: ethers.formatEther(targetHF),
-        currentHF: hfFormatted
+        currentHF: hfFormatted,
+        isOptimal: hfNum >= triggerNum && hfNum <= ceilingNum
     };
 }
 
@@ -228,11 +234,44 @@ export async function topup(params: TopupArgs) {
     log.info(`Buffer status: ${ethers.formatEther(used)} / ${ethers.formatEther(total)} DAI used`);
 
     log.info(`Calling protect()...`);
+    const protectionPlus = await ethers.getContractAt([
+        "event RescueExecuted(uint256 hfBefore, uint256 hfAfter, uint256 amount)",
+        "event RebalanceExecuted(uint256 hfBefore, uint256 hfAfter, uint256 amount)",
+        "event Injected(uint256 amount)",
+        "event Reclaimed(uint256 amount)"
+    ], protectionAddr, wallet);
+
     const tx = await (protection as any).protect({ gasLimit: 8_000_000 });
     log.info(`Tx hash: ${tx.hash}`);
-    await tx.wait();
+    const receipt = await tx.wait();
 
-    log.success(`Top-up transaction successful for ${borrowerName}!`);
+    let acted = false;
+    for (const l of receipt.logs) {
+        try {
+            const parsed = (protectionPlus as any).interface.parseLog(l);
+            if (parsed?.name === "RescueExecuted") {
+                const { hfBefore, hfAfter, amount } = parsed.args;
+                log.success(`Rescued: ${ethers.formatEther(hfBefore)} -> ${ethers.formatEther(hfAfter)}`);
+                log.info(`Amount injected: ${ethers.formatEther(amount)} DAI`);
+                acted = true;
+            } else if (parsed?.name === "RebalanceExecuted") {
+                const { hfBefore, hfAfter, amount } = parsed.args;
+                log.success(`Rebalanced: ${ethers.formatEther(hfBefore)} -> ${ethers.formatEther(hfAfter)}`);
+                log.info(`Amount reclaimed: ${ethers.formatEther(amount)}`);
+                acted = true;
+            } else if (parsed?.name === "Injected") {
+                log.info(`>>> INJECTED: ${ethers.formatEther(parsed.args.amount)} DAI into Vault`);
+            } else if (parsed?.name === "Reclaimed") {
+                log.info(`<<< RECLAIMED: ${ethers.formatEther(parsed.args.amount)} from Vault`);
+            }
+        } catch (e) { }
+    }
+
+    if (!acted) {
+        log.info("No action needed (HF in safety/optimal zone).");
+    }
+
+    log.success(`Protection routine completed for ${borrowerName}!`);
 
     return {
         txHash: tx.hash

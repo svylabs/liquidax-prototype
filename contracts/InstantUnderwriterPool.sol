@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
 
+import "./interfaces/IVat.sol";
+import "./interfaces/ISpotter.sol";
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import "./GhostBuffer.sol";
 
@@ -12,32 +14,39 @@ contract InstantUnderwriterPool is ReentrancyGuard {
     // --- Pool State ---
     address public immutable manager;
     IERC20 public immutable asset;
+    IVat public immutable vat;
+    ISpotter public immutable spotter;
+    bytes32 public constant ILK = "ETH-A";
     
     uint256 public totalShares;
     mapping(address => uint256) public shares;
     uint256 public deployedFunds;
     mapping(address => uint256) public bufferBalances;
 
-    // --- Pricing Parameters (set by underwriter) ---
+    // --- Pricing Parameters ---
     struct PricingParams {
-        uint256 baseRate; 
-        uint256 durationRate; 
-        uint256 collateralRate; 
+        uint256 baseRate;           // Flat setup fee (e.g. 0.01 ETH)
+        uint256 durationRate;       // Protocol Fee per second (Wad)
+        uint256 poolAPR;            // Underwriter APR (basis points, e.g. 1500 = 15%)
+        uint256 optimalUtilization; // Kink point (e.g. 8000 for 80%)
+        uint256 surgeAPR;           // APR multiplier after kink (e.g. 20000 = 2x)
     }
     PricingParams public pricingParams;
 
     // --- Events ---
     event Staked(address indexed user, uint256 amount, uint256 sharesMinted);
     event Unstaked(address indexed user, uint256 amount, uint256 sharesBurned);
-    event InstantLiquidity(address indexed borrower, address indexed buffer, uint256 collateral, uint256 duration, uint256 price);
-    event PricingParamsUpdated(uint256 baseRate, uint256 durationRate, uint256 collateralRate);
+    event InstantLiquidity(address indexed borrower, address indexed buffer, uint256 amount, uint256 duration, uint256 price);
+    event PricingParamsUpdated(uint256 baseRate, uint256 durationRate, uint256 poolAPR);
     event PremiumDistributed(uint256 amount);
 
-    constructor(address _manager, address _asset) {
+    constructor(address _manager, address _asset, address _vat, address _spotter) {
         require(_manager != address(0), "Invalid manager");
         require(_asset != address(0), "Invalid asset");
         manager = _manager;
         asset = IERC20(_asset);
+        vat = IVat(_vat);
+        spotter = ISpotter(_spotter);
     }
 
     // --- Staking/Unstaking ---
@@ -75,10 +84,16 @@ contract InstantUnderwriterPool is ReentrancyGuard {
     }
 
     // --- Pricing Parameter Management ---
-    function setPricingParams(uint256 _baseRate, uint256 _durationRate, uint256 _collateralRate) external {
+    function setPricingParams(
+        uint256 _baseRate, 
+        uint256 _durationRate,
+        uint256 _poolAPR,
+        uint256 _optimalUtilization,
+        uint256 _surgeAPR
+    ) external {
         require(msg.sender == manager, "Only manager");
-        pricingParams = PricingParams(_baseRate, _durationRate, _collateralRate);
-        emit PricingParamsUpdated(_baseRate, _durationRate, _collateralRate);
+        pricingParams = PricingParams(_baseRate, _durationRate, _poolAPR, _optimalUtilization, _surgeAPR);
+        emit PricingParamsUpdated(_baseRate, _durationRate, _poolAPR);
     }
 
     // --- Instant Liquidity Offer ---
@@ -109,10 +124,59 @@ contract InstantUnderwriterPool is ReentrancyGuard {
         }
     }
 
+    /**
+     * @dev Calculates the precise amount needed to survive N drops between HF 1.10 and 1.15.
+     * Logic: Injection = (0.05 * Debt) / (Price * LTV_Threshold).
+     */
+    function calculateSurvivalBuffer(
+        uint256 _debt, 
+        uint256, // _price (ignored for fixed-drop debt repayment)
+        uint256, // _ltvThreshold (ignored)
+        uint256 _drops
+    ) public pure returns (uint256 totalNeeded) {
+        uint256 remainingDebt = _debt;
+        // Each drop requires repaying ~4.35% of remaining debt to restore HF from 1.10 to 1.15
+        for (uint256 i = 0; i < _drops; i++) {
+            uint256 injection = (remainingDebt * 5) / 115;
+            totalNeeded += injection;
+            remainingDebt -= injection;
+        }
+    }
+
     // --- Pricing Function ---
-    function getPrice(uint256 collateral, uint256 duration) public view returns (uint256) {
+    function getPrice(uint256 amount, uint256 duration) public view returns (uint256) {
         PricingParams memory p = pricingParams;
-        return p.baseRate + (p.durationRate * duration) + (p.collateralRate * collateral);
+
+        // 1. Calculate Applicable APR
+        uint256 utilization = (totalAssets() == 0) ? 0 : (deployedFunds * 10000) / totalAssets();
+        uint256 effectiveAPR = p.poolAPR;
+        
+        if (utilization > p.optimalUtilization) {
+            // Apply surge multiplier (scaled by 10000)
+            effectiveAPR = (effectiveAPR * p.surgeAPR) / 10000;
+        }
+
+        // 2. Pro-rata Premium
+        // Protocol Fee = Duration * dailyRate (we'll keep it as secondRate for precision)
+        uint256 protocolFee = (p.durationRate * duration);
+
+        // Underwriter Premium = (Amount * APR * Duration) / (365 days * 10000)
+        uint256 underwriterPremium = (amount * effectiveAPR * duration) / (365 days * 10000);
+        
+        uint256 totalDAI = protocolFee + underwriterPremium;
+        
+        // Convert DAI to ETH using Spotter price
+        // Price = (spot * mat) / par (in Ray)
+        (, , uint256 spot, , ) = vat.ilks(ILK);
+        (, uint256 mat) = spotter.ilks(ILK);
+        uint256 par = spotter.par();
+        uint256 priceRay = (spot * mat) / par; // USD per ETH
+        
+        // Premium (ETH) = Premium (DAI) / Price (USD/ETH)
+        // premiumWei = (totalDAI * 1e27) / priceRay
+        uint256 premiumETH = (totalDAI * 1e27) / priceRay;
+        
+        return p.baseRate + premiumETH;
     }
 
     // --- Premium Distribution ---

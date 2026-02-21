@@ -21,9 +21,11 @@ contract UnderwriterPool is ReentrancyGuard {
 
     // --- Pricing Parameters ---
     struct PricingParams {
-        uint256 baseRate;       // Flat fee
-        uint256 durationRate;   // Fee per second
-        uint256 collateralRate; // Fee per unit of asset
+        uint256 baseRate;           // Flat setup fee (e.g. 0.01 ETH)
+        uint256 durationRate;       // Protocol Fee per second (Wad)
+        uint256 poolAPR;            // Underwriter APR (basis points, e.g. 1500 = 15%)
+        uint256 optimalUtilization; // Kink point (e.g. 8000 for 80%)
+        uint256 surgeAPR;           // APR multiplier after kink (e.g. 20000 = 2x)
     }
     PricingParams public pricingParams;
 
@@ -32,7 +34,7 @@ contract UnderwriterPool is ReentrancyGuard {
     event Deployed(address indexed buffer, uint256 amount);
     event Reclaimed(address indexed buffer, uint256 amount);
     event PremiumCollected(address indexed buffer, uint256 amount);
-    event PricingParamsUpdated(uint256 baseRate, uint256 durationRate, uint256 collateralRate);
+    event PricingParamsUpdated(uint256 baseRate, uint256 durationRate, uint256 poolAPR);
 
     constructor(address _manager, address _asset) {
         require(_manager != address(0), "Invalid manager");
@@ -91,19 +93,62 @@ contract UnderwriterPool is ReentrancyGuard {
     /**
      * @dev Manager sets pricing parameters for instant liquidity.
      */
-    function setPricingParams(uint256 _baseRate, uint256 _durationRate, uint256 _collateralRate) external {
+    function setPricingParams(
+        uint256 _baseRate, 
+        uint256 _durationRate,
+        uint256 _poolAPR,
+        uint256 _optimalUtilization,
+        uint256 _surgeAPR
+    ) external {
         require(msg.sender == manager, "Only manager");
-        pricingParams = PricingParams(_baseRate, _durationRate, _collateralRate);
-        emit PricingParamsUpdated(_baseRate, _durationRate, _collateralRate);
+        pricingParams = PricingParams(_baseRate, _durationRate, _poolAPR, _optimalUtilization, _surgeAPR);
+        emit PricingParamsUpdated(_baseRate, _durationRate, _poolAPR);
+    }
+
+    /**
+     * @dev Calculates the precise amount needed to survive N drops between HF 1.10 and 1.15.
+     * Logic: Injection = (0.05 * Debt) / (Price * LTV_Threshold).
+     */
+    function calculateSurvivalBuffer(
+        uint256 _debt, 
+        uint256 _price, 
+        uint256 _ltvThreshold, 
+        uint256 _drops
+    ) public pure returns (uint256 totalNeeded) {
+        uint256 currentPrice = _price;
+        // Each drop is a price decline of (1.10 / 1.15)
+        for (uint256 i = 0; i < _drops; i++) {
+            currentPrice = (currentPrice * 110) / 115;
+            // Math: (0.05 * Debt) / (currentPrice * ltvThreshold / 10000)
+            uint256 injection = (_debt * 500 * 1e18) / (currentPrice * _ltvThreshold);
+            totalNeeded += injection;
+        }
     }
 
     /**
      * @dev Calculates premium for a given buffer amount and duration.
+     * Incorporates Utilization Surge and Health Factor Risk.
      */
     function getPrice(uint256 _amount, uint256 _duration) public view returns (uint256) {
-        return pricingParams.baseRate + 
-               ((pricingParams.durationRate * _duration) / 1 days) + 
-               ((pricingParams.collateralRate * _amount) / 10000); // 10000 = 100% (basis points)
+        PricingParams memory p = pricingParams;
+
+        // 1. Calculate Applicable APR
+        uint256 utilization = (totalAssets() == 0) ? 0 : (deployedFunds * 10000) / totalAssets();
+        uint256 effectiveAPR = p.poolAPR;
+        
+        if (utilization > p.optimalUtilization) {
+            // Apply surge multiplier (scaled by 10000)
+            effectiveAPR = (effectiveAPR * p.surgeAPR) / 10000;
+        }
+
+        // 2. Pro-rata Premium
+        // Protocol Fee = Duration * dailyRate (we'll keep it as secondRate for precision)
+        uint256 protocolFee = (p.durationRate * _duration);
+
+        // Underwriter Premium = (Amount * APR * Duration) / (365 days * 10000)
+        uint256 underwriterPremium = (_amount * effectiveAPR * _duration) / (365 days * 10000);
+        
+        return p.baseRate + protocolFee + underwriterPremium;
     }
 
     /**
