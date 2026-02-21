@@ -69,7 +69,7 @@ npx hardhat pool stake --name MainPool --amount 6000 --actor dave --scenario sce
 
 ### Command: Deploy and Link GhostBuffer
 ```bash
-npx hardhat gbufr deploy --name AliceBuffer --borrower alice --actor bob --scenario scenarios/simulation-gbufr-v1.json --network localnet
+npx hardhat gbufr deploy --name AliceBuffer --loan AliceLoan --actor bob --scenario scenarios/simulation-gbufr-v1.json --network localnet
 npx hardhat gbufr link --loan AliceLoan --gbufr AliceBuffer --actor alice --scenario scenarios/simulation-gbufr-v1.json --network localnet
 ```
 **Output:**

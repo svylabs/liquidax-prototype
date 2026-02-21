@@ -68,9 +68,9 @@ gbufrScope.task("fund", "Buy protection for a vault (Band Model)")
         await buyProtection(taskArgs);
     });
 
-gbufrScope.task("deploy", "Deploy a GhostBuffer for a borrower")
+gbufrScope.task("deploy", "Deploy a GhostBuffer for a loan")
     .addParam("name", "Name of the GhostBuffer")
-    .addParam("borrower", "Borrower name")
+    .addParam("loan", "Loan name")
     .addOptionalParam("actor", "Bot signer name (optional)")
     .addOptionalParam("model", "Funding model (FillOrKill, Instant)", "FillOrKill")
     .addOptionalParam("duration", "Fill duration in seconds", "604800")

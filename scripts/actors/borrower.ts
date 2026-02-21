@@ -63,7 +63,7 @@ export async function openVault(params: OpenVaultArgs) {
 
     const vat = await ethers.getContractAt(IVAT_ABI, MCD_VAT);
     const { dust } = await vat.ilks(ILK_ETH_A);
-    log.info(`DEBUG: Dust Limit for ETH-A is ${Number(dust / 10n * 10n ** 36n) / 1e5} DAI`);
+    log.info(`DEBUG: Dust Limit for ETH-A is ${Number(dust / 10n ** 40n) / 1e5} DAI`);
 
     log.info(`Opening named loan '${loanName}' depositing ${ethAmount} ETH and borrowing ${daiAmount} DAI...`);
 
