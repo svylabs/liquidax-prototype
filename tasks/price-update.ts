@@ -37,7 +37,12 @@ task("price:update", "Updates the Maker oracle price")
 
         console.log(`Setting new target price to: ${targetPrice.toFixed(2)}`);
 
-        const newSpot = (BigInt(Math.floor(targetPrice * 1e18)) * par) / mat / BigInt(1e18);
+        const RAY = BigInt(10) ** BigInt(27);
+        const PAR = BigInt(par);
+        const MAT = BigInt(mat);
+        const priceRay = BigInt(Math.floor(targetPrice * 1e9)) * BigInt(1e18); // 10^9 * 10^18 = 10^27
+
+        const newSpot = (priceRay * PAR) / MAT;
 
         const ilkSlot = ethers.solidityPackedKeccak256(["bytes32", "uint256"], [ILK_ETH_A, 2n]);
         const spotSlot = "0x" + (BigInt(ilkSlot) + 2n).toString(16);

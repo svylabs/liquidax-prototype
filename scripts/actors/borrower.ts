@@ -62,7 +62,7 @@ export async function openVault(params: OpenVaultArgs) {
 
     const vat = await ethers.getContractAt(IVAT_ABI, MCD_VAT);
     const { dust } = await vat.ilks(ILK_ETH_A);
-    log.info(`DEBUG: Dust Limit for ETH-A is ${ethers.formatEther(dust)} DAI`);
+    log.info(`DEBUG: Dust Limit for ETH-A is ${Number(dust / 10n ** 40n) / 1e5} DAI`);
 
     log.info(`Depositing ${ethAmount} ETH and borrowing ${daiAmount} DAI...`);
 
@@ -73,7 +73,7 @@ export async function openVault(params: OpenVaultArgs) {
 
     const tx = await proxy.execute(PROXY_ACTIONS, openLockDrawCalldata, {
         value: lockEth,
-        gasLimit: 3_000_000, // Explicit limit to bypass estimation issues
+        gasLimit: 8_000_000, // Increased limit for fork stability
     });
 
     log.info(`Transaction sent: ${tx.hash}`);
@@ -232,11 +232,19 @@ export async function depositEth(params: BorrowerDepositEthArgs) {
     log.info(`Borrower ${actorName} depositing ${amount} ETH to Ghost Buffer (Protection: ${protectionAddr})...`);
 
     const protection = await ethers.getContractAt([
-        "function deposit(address token, uint256 amount) external payable"
+        "function deposit(uint256 amount) external",
+        "function asset() view returns (address)"
     ], protectionAddr, wallet);
 
+    const assetAddr = await protection.asset();
+    const asset = await ethers.getContractAt(IERC20_ABI, assetAddr, wallet);
+
     const depositAmount = ethers.parseEther(amount);
-    const tx = await protection.deposit(ethers.ZeroAddress, depositAmount, { value: depositAmount });
+
+    log.info(`Approving ${amount} units of asset...`);
+    await (await asset.approve(protectionAddr, depositAmount)).wait();
+
+    const tx = await protection.deposit(depositAmount);
     await tx.wait();
 
     log.success(`Successfully deposited ${amount} ETH to Ghost Buffer`);

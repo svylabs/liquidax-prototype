@@ -63,7 +63,15 @@ loanScope.task("peglock", "Activate protection (peglock) for a vault")
 
 // --- Peglock Scope (Infrastructure) ---
 
-peglockScope.task("deploy", "Deploy a Protection Contract (Peglock) infrastructure for a vault")
+peglockScope.task("check", "Check Health Factor for a protected vault")
+    .addParam("borrower", "Borrower name")
+    .addParam("scenario", "Path to scenario JSON file")
+    .setAction(async (taskArgs) => {
+        const { checkHf } = require("../scripts/actors/bot");
+        await checkHf(taskArgs);
+    });
+
+peglockScope.task("deploy", "Deploy a MakerProtectionContract (Peglock) for a vault")
     .addParam("borrower", "Borrower name")
     .addOptionalParam("ratio", "Target collateral ratio", "200")
     .addOptionalParam("actor", "Bot signer name (optional)")

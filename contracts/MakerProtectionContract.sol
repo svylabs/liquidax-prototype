@@ -63,26 +63,56 @@ contract MakerProtectionContract is GhostBuffer {
 
         if (currentHF < triggerHF) {
             uint256 targetDebtValueRAD = (totalCollateralValueRAD * 1e18) / (targetHF * mat / 1e27);
+            
+            // Vat/dust check: if targetDebt < dust, we should target 0 or dust
+            (, , , , uint256 dust) = vat.ilks(ilk);
+            if (targetDebtValueRAD < dust) {
+                targetDebtValueRAD = 0; // Try to wipe
+            }
+
             if (totalDebtValueRAD <= targetDebtValueRAD) return;
 
             uint256 daiToRepayRAD = totalDebtValueRAD - targetDebtValueRAD;
-            uint256 daiToRepay = daiToRepayRAD / 1e27; // RAD to WAD
+            uint256 dart = daiToRepayRAD / rate;
+            
+            if (dart == 0) return;
+
+            // Calculate exact DAI needed in WAD
+            uint256 radNeeded = dart * rate;
+            uint256 daiToPull = (radNeeded + 1e27 - 1) / 1e27;
 
             // Cap at available buffer
             uint256 available = totalBuffer - totalUsed;
-            if (daiToRepay > available) {
-                daiToRepay = available;
-                daiToRepayRAD = daiToRepay * 1e27;
+            if (daiToPull > available) {
+                daiToPull = available;
+                radNeeded = daiToPull * 1e27;
+                dart = radNeeded / rate;
             }
 
-            if (daiToRepay > 0) {
-                _pullFunds(daiToRepay);
-                
-                uint256 dart = daiToRepayRAD / rate;
+            // After capping, check dust again
+            // If remaining debt (totalDebt - radNeeded) is > 0 and < dust, we must reduce radNeeded
+            uint256 remainingDebtRAD = totalDebtValueRAD - (dart * rate);
+            if (remainingDebtRAD > 0 && remainingDebtRAD < dust) {
+                // We are in the dust zone. Must either repay more to hit 0, or repay less to stay at dust.
+                // Since we already capped by available buffer, we probably can't repay more.
+                // So we repay less to stay exactly at the dust limit.
+                if (totalDebtValueRAD > dust) {
+                    uint256 maxRepayRAD = totalDebtValueRAD - dust;
+                    dart = maxRepayRAD / rate;
+                    radNeeded = dart * rate;
+                    daiToPull = (radNeeded + 1e27 - 1) / 1e27;
+                } else {
+                    // Already below dust? (Should not happen normally but possible in edge cases)
+                    return;
+                }
+            }
 
-                // Approve and Join DAI
-                asset.approve(address(daiJoin), daiToRepay);
-                daiJoin.join(urn, daiToRepay);
+            if (dart > 0 && daiToPull > 0) {
+                _pullFunds(daiToPull);
+                
+                // Approve and Join DAI to the URN (matching DssProxyActions.wipe)
+                asset.approve(address(daiJoin), daiToPull);
+                daiJoin.join(urn, daiToPull);
                 
                 // Repay debt
                 cdpManager.frob(cdpId, 0, -int256(dart));

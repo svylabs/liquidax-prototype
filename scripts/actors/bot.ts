@@ -5,9 +5,11 @@ import {
     MCD_SPOTTER,
     CDP_MANAGER,
     MCD_JOIN_ETH_A,
+    MCD_JOIN_DAI,
+    DAI,
     WETH
 } from "../../test/addresses";
-import { IVAT_ABI, ICDP_MANAGER_ABI } from "../../test/abis";
+import { IVAT_ABI, ICDP_MANAGER_ABI, ISPOTTER_ABI } from "../../test/abis";
 
 interface DeployProtectionArgs {
     borrower: string;
@@ -47,27 +49,40 @@ export async function deployProtection(params: DeployProtectionArgs) {
         botWallet = await getWallet();
     }
 
-    log.info(`Deploying ProtectionContract for borrower ${borrowerName} (CDP: ${cdpId})...`);
+    log.info(`Deploying MakerProtectionContract for borrower ${borrowerName} (CDP: ${cdpId})...`);
 
-    const ProtectionFactory = await ethers.getContractFactory("ProtectionContract", botWallet);
+    const ProtectionFactory = await ethers.getContractFactory("MakerProtectionContract", botWallet);
+
+    // Mapping 200% CR logic to HF for CLI compatibility or using explicit HF
+    // For this prototype, we'll assume triggerHF = 1.1 and targetHF = 1.2
+    const triggerHF = ethers.parseUnits("1.1", 18);
+    const targetHF = ethers.parseUnits("1.2", 18);
+    const fillDuration = 3600 * 24 * 7; // 1 week
+    const minBuffer = ethers.parseEther("1000"); // Default 1000 DAI
+
     const protection = await ProtectionFactory.deploy(
         borrower.address,
+        fillDuration,
+        minBuffer,
+        DAI,
+        0, // FillOrKill
         MCD_VAT,
         MCD_SPOTTER,
         CDP_MANAGER,
-        MCD_JOIN_ETH_A,
-        WETH,
+        MCD_JOIN_DAI,
         cdpId,
-        targetRatio
+        triggerHF,
+        targetHF
     );
     await protection.waitForDeployment();
     const protectionAddr = await protection.getAddress();
 
-    log.success(`ProtectionContract deployed at: ${protectionAddr} by bot ${botName || "default"}`);
+    log.success(`MakerProtectionContract deployed at: ${protectionAddr} by bot ${botName || "default"}`);
 
     updateScenarioActor(scenarioPath, borrowerName, (actor) => {
         actor.state.protectionAddr = protectionAddr;
-        actor.state.targetRatio = targetRatio;
+        actor.state.triggerHF = "1.1";
+        actor.state.targetHF = "1.2";
     });
 
     return {
@@ -75,17 +90,18 @@ export async function deployProtection(params: DeployProtectionArgs) {
         actor: botName || "default",
         borrower: borrowerName,
         cdpId,
-        targetRatio,
+        triggerHF: "1.1",
+        targetHF: "1.2",
         txHash: protection.deploymentTransaction()?.hash
     };
 }
 
-interface CheckCrArgs {
+interface CheckHfArgs {
     borrower: string;
     scenario: string;
 }
 
-export async function checkCr(params: CheckCrArgs) {
+export async function checkHf(params: CheckHfArgs) {
     const { ethers } = require("hardhat");
     const { borrower: borrowerName, scenario: scenarioPath } = params;
 
@@ -102,52 +118,62 @@ export async function checkCr(params: CheckCrArgs) {
 
     const protection = await ethers.getContractAt([
         "function vat() view returns (address)",
+        "function spotter() view returns (address)",
         "function cdpManager() view returns (address)",
         "function cdpId() view returns (uint256)",
-        "function targetCollateralRatio() view returns (uint256)",
+        "function triggerHF() view returns (uint256)",
+        "function targetHF() view returns (uint256)",
         "function getCurrentPrice(bytes32 ilk) view returns (uint256)"
     ], protectionAddr);
 
     const vatAddr = await protection.vat();
+    const spotterAddr = await protection.spotter();
     const managerAddr = await protection.cdpManager();
     const cdpId = await protection.cdpId();
-    const targetRatio = await protection.targetCollateralRatio();
+    const triggerHF = await protection.triggerHF();
+    const targetHF = await protection.targetHF();
 
     const vat = await ethers.getContractAt(IVAT_ABI, vatAddr);
     const manager = await ethers.getContractAt(ICDP_MANAGER_ABI, managerAddr);
+    const spotter = await ethers.getContractAt(ISPOTTER_ABI, spotterAddr);
 
     const ilk = await manager.ilks(cdpId);
     const urn = await manager.urns(cdpId);
 
     const [ink, art] = await vat.urns(ilk, urn);
     const [, rate] = await vat.ilks(ilk);
+    const [, mat] = await spotter.ilks(ilk);
     const priceRay = await (protection as any).getCurrentPrice(ilk);
 
-    const totalCollateralValue = BigInt(ink) * BigInt(priceRay);
-    const totalDebtValue = BigInt(art) * BigInt(rate);
+    const totalCollateralValueRAD = BigInt(ink) * BigInt(priceRay);
+    const totalDebtValueRAD = BigInt(art) * BigInt(rate);
 
-    let currentCR = 0n;
-    if (totalDebtValue > 0n) {
-        currentCR = (totalCollateralValue * 100n) / totalDebtValue;
+    let currentHF = 0n;
+    if (totalDebtValueRAD > 0n) {
+        // HF = (totalCollateralValueRAD * 1e18) / (totalDebtValueRAD * mat / 1e27)
+        currentHF = (totalCollateralValueRAD * BigInt(1e18)) / (totalDebtValueRAD * mat / BigInt(1e27));
     }
 
     const priceFormatted = ethers.formatUnits(priceRay, 27);
+    const hfFormatted = ethers.formatEther(currentHF);
 
     log.info(`--- Vault Status (${borrowerName}) ---`);
     log.info(`Current Price: $${Number(priceFormatted).toFixed(2)}`);
-    log.info(`Target CR: ${targetRatio}%`);
-    log.info(`Current CR: ${currentCR}%`);
+    log.info(`Trigger HF: ${ethers.formatEther(triggerHF)}`);
+    log.info(`Target HF: ${ethers.formatEther(targetHF)}`);
+    log.info(`Current HF: ${Number(hfFormatted).toFixed(4)}`);
 
-    if (currentCR < targetRatio) {
-        log.info(`⚠️  WARNING: Vault is below target ratio!`);
+    if (currentHF < triggerHF) {
+        log.info(`⚠️  WARNING: Vault is below trigger Health Factor!`);
     } else {
         log.success(`Vault is healthy.`);
     }
 
     return {
         price: priceFormatted,
-        targetRatio: targetRatio.toString(),
-        currentCR: currentCR.toString()
+        triggerHF: ethers.formatEther(triggerHF),
+        targetHF: ethers.formatEther(targetHF),
+        currentHF: hfFormatted
     };
 }
 
@@ -176,12 +202,26 @@ export async function topup(params: TopupArgs) {
     const wallet = botActor ? await getWallet(botActor.privateKey) : await getWallet();
 
     log.info(`Bot ${botName || "default"} triggers protection for ${borrowerName}...`);
+    log.info(`Initializing wallet for ${botName || "default"}...`);
+    log.info(`Wallet for ${botName || "default"} is ${wallet.address}`);
 
+    const ethBal = await ethers.provider.getBalance(wallet.address);
+    log.info(`Wallet ETH balance: ${ethers.formatEther(ethBal)} ETH`);
+
+    log.info(`Attaching protection at ${protectionAddr}...`);
     const protection = await ethers.getContractAt([
-        "function protect() external"
+        "function protect()",
+        "function totalBuffer() view returns (uint256)",
+        "function totalUsed() view returns (uint256)"
     ], protectionAddr, wallet);
 
-    const tx = await protection.protect();
+    const used = await (protection as any).totalUsed();
+    const total = await (protection as any).totalBuffer();
+    log.info(`Buffer status: ${ethers.formatEther(used)} / ${ethers.formatEther(total)} DAI used`);
+
+    log.info(`Calling protect()...`);
+    const tx = await (protection as any).protect({ gasLimit: 8_000_000 });
+    log.info(`Tx hash: ${tx.hash}`);
     await tx.wait();
 
     log.success(`Top-up transaction successful for ${borrowerName}!`);
@@ -213,18 +253,22 @@ export async function computeTopup(params: ComputeTopupArgs) {
 
     const protection = await ethers.getContractAt([
         "function vat() view returns (address)",
+        "function spotter() view returns (address)",
         "function cdpManager() view returns (address)",
         "function cdpId() view returns (uint256)",
-        "function targetCollateralRatio() view returns (uint256)",
+        "function targetHF() view returns (uint256)",
+        "function triggerHF() view returns (uint256)",
         "function getCurrentPrice(bytes32 ilk) view returns (uint256)"
     ], protectionAddr);
 
     const vatAddr = await protection.vat();
+    const spotterAddr = await protection.spotter();
     const managerAddr = await protection.cdpManager();
     const cdpId = await protection.cdpId();
-    const targetRatio = await (protection as any).targetCollateralRatio();
+    const targetHF = await protection.targetHF();
 
     const vat = await ethers.getContractAt(IVAT_ABI, vatAddr);
+    const spotter = await ethers.getContractAt(ISPOTTER_ABI, spotterAddr);
     const manager = await ethers.getContractAt(ICDP_MANAGER_ABI, managerAddr);
 
     const ilk = await manager.ilks(cdpId);
@@ -232,52 +276,44 @@ export async function computeTopup(params: ComputeTopupArgs) {
 
     const [ink, art] = await vat.urns(ilk, urn);
     const [, rate] = await vat.ilks(ilk);
+    const [, mat] = await spotter.ilks(ilk);
     const priceRay = await (protection as any).getCurrentPrice(ilk);
 
-    const totalCollateralValue = BigInt(ink) * BigInt(priceRay);
-    const totalDebtValue = BigInt(art) * BigInt(rate);
+    const totalCollateralValueRAD = BigInt(ink) * BigInt(priceRay);
+    const totalDebtValueRAD = BigInt(art) * BigInt(rate);
 
-    if (totalDebtValue === 0n) {
+    if (totalDebtValueRAD === 0n) {
         log.info(`Vault for ${borrowerName} has no debt.`);
-        return { ethNeeded: "0" };
+        return { daiNeeded: "0" };
     }
 
-    const currentCR = (totalCollateralValue * 100n) / totalDebtValue;
+    const hf = (totalCollateralValueRAD * BigInt(1e18)) / (totalDebtValueRAD * mat / BigInt(1e27));
+    const hfFormatted = ethers.formatEther(hf);
 
     log.info(`--- Top-up Calculation (${borrowerName}) ---`);
-    log.info(`Current CR: ${currentCR}%`);
-    log.info(`Target CR: ${targetRatio}%`);
+    log.info(`Current HF: ${Number(hfFormatted).toFixed(4)}`);
+    log.info(`Target HF: ${ethers.formatEther(targetHF)}`);
 
-    if (currentCR >= BigInt(targetRatio)) {
-        const minCollateralValue = (BigInt(targetRatio) * totalDebtValue) / 100n;
-        const excessValue = totalCollateralValue - minCollateralValue;
-        const ethToFreeWei = excessValue / priceRay;
-        const ethToFree = ethers.formatEther(ethToFreeWei);
-
+    if (hf >= targetHF) {
         log.success("Vault is healthy. No top-up needed.");
-        log.info(`Available to withdraw (at ${targetRatio}% CR): ${ethToFree} ETH`);
-
         return {
-            ethNeeded: "0",
-            ethToFree
+            daiNeeded: "0"
         };
     }
 
-    const neededCollateralValue = (BigInt(targetRatio) * totalDebtValue) / 100n;
-    const valueToTopup = neededCollateralValue - totalCollateralValue;
+    // targetDebtValueRAD = (totalCollateralValueRAD * 1e18) / (targetHF * mat / 1e27)
+    const targetDebtValueRAD = (totalCollateralValueRAD * BigInt(1e18)) / (BigInt(targetHF) * mat / BigInt(1e27));
+    const daiToRepayRAD = totalDebtValueRAD - targetDebtValueRAD;
+    const daiNeeded = ethers.formatUnits(daiToRepayRAD, 45); // RAD is 45 decimals
 
-    const ethNeededWei = valueToTopup / priceRay;
-    const ethNeeded = ethers.formatEther(ethNeededWei);
-
-    log.info(`⚠️  Vault is UNDER-COLLATERALIZED!`);
-    log.info(`ETH needed to reach ${targetRatio}% CR: ${ethNeeded} ETH`);
+    log.info(`⚠️  Vault is below target Health Factor!`);
+    log.info(`DAI repayment needed to reach ${ethers.formatEther(targetHF)} HF: ${Number(daiNeeded).toFixed(2)} DAI`);
 
     return {
         borrower: borrowerName,
-        currentCR: currentCR.toString(),
-        targetRatio: targetRatio.toString(),
-        ethNeeded,
-        ethToFree: "0"
+        currentHF: hfFormatted,
+        targetHF: ethers.formatEther(targetHF),
+        daiNeeded
     };
 }
 
@@ -291,9 +327,9 @@ export const actions: Record<string, (args: string[]) => Promise<any>> = {
             scenario: params.scenario
         });
     },
-    "check-cr": async (args: string[]) => {
+    "check-hf": async (args: string[]) => {
         const params = parseArgs(args);
-        return checkCr({
+        return checkHf({
             borrower: params.borrower,
             scenario: params.scenario
         });

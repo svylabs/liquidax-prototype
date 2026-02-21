@@ -57,6 +57,8 @@ export const ISPOTTER_ABI = [
 ];
 
 export const IVAT_ABI = [
+  "function Line() view returns (uint256)",
+  "function dai(address) view returns (uint256)",
   "function ilks(bytes32) view returns (uint256 Art, uint256 rate, uint256 spot, uint256 line, uint256 dust)",
   "function urns(bytes32, address) view returns (uint256 ink, uint256 art)",
 ];

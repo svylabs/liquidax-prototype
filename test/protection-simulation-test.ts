@@ -131,14 +131,19 @@ describe("ProtectionContract Simulation (Debt Repayment)", function () {
         async function calculateHF() {
             const state = await getVatState(ILK_ETH_A, urn);
             const [, mat] = await (spotter as any).ilks(ILK_ETH_A);
-            const currentPriceRay = await (protectionContract as any).getCurrentPrice(ILK_ETH_A);
+            const currentPriceRay = BigInt(await (protectionContract as any).getCurrentPrice(ILK_ETH_A));
 
             const totalCollateralValueRAD = state.ink * currentPriceRay;
             const totalDebtValueRAD = state.art * state.rate;
 
-            // hf * 1e18 = (CollateralValue * 1e27 * 1e18) / (DebtValue * mat)
-            const hf = (totalCollateralValueRAD * BigInt(1e27) * BigInt(1e18)) / (totalDebtValueRAD * mat);
-            const hfScaled = hf / 100000000000000n;
+            let hf = 0n;
+            if (totalDebtValueRAD > 0n) {
+                // HF = (totalCollateralValueRAD * 1e18) / (totalDebtValueRAD * mat / 1e27)
+                // Re-arranging to avoid division by zero and maintain precision:
+                // HF = (totalCollateralValueRAD * 1e18 * 1e27) / (totalDebtValueRAD * mat)
+                hf = (totalCollateralValueRAD * BigInt(10) ** BigInt(18) * BigInt(10) ** BigInt(27)) / (totalDebtValueRAD * BigInt(mat));
+            }
+            const hfScaled = hf / BigInt(10) ** BigInt(14); // Scale to get a number like 1.5 (1.5 * 1e4)
             return Number(hfScaled) / 10000;
         }
 
