@@ -264,64 +264,91 @@ interface BuyProtectionArgs {
     pool?: string;
 }
 
-export async function buyProtection(params: BuyProtectionArgs) {
+export async function getQuote(params: BuyProtectionArgs) {
     const { ethers } = require("hardhat");
     const { actor: actorName, scenario: scenarioPath, duration = "30", drops = "3", pool: poolType = "Instant" } = params;
 
     const scenario = loadScenario(scenarioPath);
     const actor = getActor(scenario, actorName);
-
-    // In our prototype, we usually have an InstantUnderwriterPool
-    // We'll find it from the scenario or use a default if known
-    let poolAddr = (scenario as any).system?.[poolType === "Instant" ? "instantPool" : "underwriterPool"];
-    if (!poolAddr) throw new Error(`${poolType} Pool address not found in scenario`);
-
     if (!actor) throw new Error(`Actor ${actorName} not found`);
+
+    let poolAddr;
+    if (scenario.parameters.pools && scenario.parameters.pools[poolType]) {
+        poolAddr = scenario.parameters.pools[poolType];
+    } else if (scenario.system && scenario.system.pools && scenario.system.pools[poolType]) {
+        poolAddr = scenario.system.pools[poolType];
+    } else if (poolType === "Instant" && scenario.parameters.poolAddr) {
+        poolAddr = scenario.parameters.poolAddr;
+    } else {
+        poolAddr = (scenario as any).system?.[poolType === "Instant" ? "instantPool" : "underwriterPool"];
+    }
+
+    if (!poolAddr) {
+        log.error(`Available pools: ${JSON.stringify(scenario.parameters.pools || scenario.system?.pools || {})}`);
+        throw new Error(`Pool '${poolType}' address not found in scenario`);
+    }
+    log.info(`[Quote] Using pool '${poolType}' at ${poolAddr}`);
 
     const wallet = await getWallet(actor.privateKey);
     const pool = await ethers.getContractAt([
         "function getPrice(uint256,uint256) view returns (uint256)",
         "function calculateSurvivalBuffer(uint256,uint256,uint256,uint256) view returns (uint256)",
-        "function requestLiquidity(uint256,uint256,address) payable returns (address)",
-        "function asset() view returns (address)"
     ], poolAddr, wallet);
 
-    const assetAddr = await pool.asset();
-    const asset = await ethers.getContractAt(IERC20_ABI, assetAddr, wallet);
-
-    // 1. Get current state for survival math
-    // In a real scenario, we'd pull from Vat. For simulation, we can estimate.
     const debtWei = ethers.parseEther(String(actor.state.daiBorrowed || "1000"));
-    const currentPrice = ethers.parseUnits("2500", 27); // Mocked or logic to pull from spotter
-    const ltv = 8000; // 80% (Maker mat 1.5 => ~66% LTV, but we use bands)
+    const currentPrice = ethers.parseUnits("2500", 27);
+    const ltv = 8000;
 
-    log.info(`Calculating survival buffer for ${drops} drops...`);
+    log.info(`[Quote] Calculating survival buffer for ${drops} drops...`);
     const bufferAmount = await pool.calculateSurvivalBuffer(debtWei, currentPrice, ltv, drops);
-    log.info(`Required Buffer: ${ethers.formatEther(bufferAmount)} units of asset`);
 
-    // 2. Calculate Premium
     const durationSec = Number(duration) * 86400;
     const premium = await pool.getPrice(bufferAmount, durationSec);
-    log.info(`Estimated Premium: ${ethers.formatEther(premium)} ETH`);
 
-    // 3. Buy Protection (using requestLiquidity for InstantPool)
-    log.info(`Buying protection from Pool ${poolAddr}...`);
+    log.info(`[Quote] Required Buffer: ${ethers.formatEther(bufferAmount)} DAI`);
+    log.info(`[Quote] Estimated Premium: ${ethers.formatEther(premium)} ETH`);
+
+    return {
+        bufferAmount: ethers.formatEther(bufferAmount),
+        premium: ethers.formatEther(premium),
+        poolAddr
+    };
+}
+
+export async function buyProtection(params: BuyProtectionArgs) {
+    const { ethers } = require("hardhat");
+    const { actor: actorName, scenario: scenarioPath, duration = "30", drops = "3", pool: poolType = "Instant" } = params;
+
+    const quote = await getQuote(params);
+    const scenario = loadScenario(scenarioPath);
+    const actor = getActor(scenario, actorName)!;
+    const wallet = await getWallet(actor.privateKey);
+
+    const pool = await ethers.getContractAt([
+        "function requestLiquidity(uint256,uint256,address) payable returns (address)",
+    ], quote.poolAddr, wallet);
+
+    const bufferAmountWei = ethers.parseEther(quote.bufferAmount);
+    const premiumWei = ethers.parseEther(quote.premium);
+    const durationSec = Number(duration) * 86400;
+
+    log.info(`Buying protection from Pool ${quote.poolAddr}...`);
     const protectionAddr = actor.state.protectionAddr;
     if (!protectionAddr) throw new Error("Deploy protection contract first");
 
-    const tx = await pool.requestLiquidity(bufferAmount, durationSec, protectionAddr, { value: premium });
-    const receipt = await tx.wait();
+    const tx = await pool.requestLiquidity(bufferAmountWei, durationSec, protectionAddr, { value: premiumWei });
+    await tx.wait();
 
     log.success(`Protection funded for ${protectionAddr}!`);
 
     updateScenarioActor(scenarioPath, actorName, (a) => {
-        a.state.ghostBufferAddr = protectionAddr; // In inheritance model, protection is the buffer
-        a.state.premiumPaid = ethers.formatEther(premium);
+        a.state.ghostBufferAddr = protectionAddr;
+        a.state.premiumPaid = quote.premium;
     });
 
     return {
         protectionAddr,
-        premium: ethers.formatEther(premium),
+        premium: quote.premium,
         txHash: tx.hash
     };
 }

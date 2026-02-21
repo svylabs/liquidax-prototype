@@ -82,7 +82,7 @@ export async function introspectLoan(params: IntrospectArgs) {
     log.info(`--- Loan Introspect: ${borrowerName} (CDP: ${cdpId}) ---`);
     log.info(`Status: ${borrower.state.isProtected ? "🛡️ PROTECTED" : "⚠️ UNPROTECTED"}`);
     if (borrower.state.protectionAddr) {
-        log.info(`Peglock: ${borrower.state.protectionAddr}`);
+        log.info(`GhostBuffer: ${borrower.state.protectionAddr}`);
         log.info(`Buffer: ${Number(bufferBalance).toFixed(2)} ${assetSymbol}`);
     }
     log.info(`Collateral: ${Number(ethCollateral).toFixed(4)} ETH`);

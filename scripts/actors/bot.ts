@@ -52,7 +52,7 @@ export async function deployProtection(params: DeployProtectionArgs) {
         botWallet = await getWallet();
     }
 
-    log.info(`Deploying MakerProtectionContract for borrower ${borrowerName} (CDP: ${cdpId})...`);
+    log.info(`Deploying GhostBuffer for borrower ${borrowerName} (CDP: ${cdpId})...`);
 
     const fillDuration = duration ? Number(duration) : 3600 * 24 * 7;
     const minBuffer = minBufferIn ? ethers.parseEther(minBufferIn) : ethers.parseEther("1000");
@@ -85,7 +85,7 @@ export async function deployProtection(params: DeployProtectionArgs) {
     await protection.waitForDeployment();
     const protectionAddr = await protection.getAddress();
 
-    log.success(`MakerProtectionContract deployed at: ${protectionAddr} by bot ${botName || "default"}`);
+    log.success(`GhostBuffer deployed at: ${protectionAddr} by bot ${botName || "default"}`);
 
     updateScenarioActor(scenarioPath, borrowerName, (actor) => {
         actor.state.protectionAddr = protectionAddr;

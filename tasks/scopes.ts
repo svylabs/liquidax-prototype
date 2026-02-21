@@ -1,6 +1,6 @@
 import { scope, task } from "hardhat/config";
 import { createActor } from "../scripts/actors/system";
-import { openVault, checkBalance, protectVault, buyProtection, authorizeProtector, refillVault } from "../scripts/actors/borrower";
+import { openVault, checkBalance, protectVault, buyProtection, getQuote, authorizeProtector, refillVault } from "../scripts/actors/borrower";
 import { deployProtection, topup, computeTopup } from "../scripts/actors/bot";
 import { updatePrice } from "../scripts/actors/oracle";
 import { introspectLoan } from "../scripts/actors/loan-introspect";
@@ -9,14 +9,17 @@ import { depositIntoBuffer } from "../scripts/actors/buffer-deposit";
 // --- Scopes ---
 
 const actorScope = scope("actor", "Manage Liquidax identities and wallets");
-const loanScope = scope("loan", "Manage MakerDAO Vaults and debt positions");
-const peglockScope = scope("peglock", "Manage individual vault protection (Sentinel infrastructure)");
-const bufferScope = scope("buffer", "Manage liquidity in the Ghost Buffer");
+const gbufrScope = scope("gbufr", "Core Gbufr protocol operations");
+const poolScope = scope("pool", "Manage InstantUnderwriterPool operations");
 const oracleScope = scope("oracle", "Manage market data and price feeds");
+
+// Legacy/Internal Scopes (Kept for specific infrastructure management)
+const loanScope = scope("loan", "Internal MakerDAO Vault management");
+const peglockScope = scope("peglock", "Internal protection infrastructure management");
+const bufferScope = scope("buffer", "Internal Ghost Buffer management");
 const morphoScope = scope("morpho", "Manage Morpho Blue positions and protection");
 const aaveScope = scope("aave", "Manage Aave V3 positions and protection");
 const compoundScope = scope("compound", "Manage Compound III positions and protection");
-const borrowerScope = scope("borrower", "Manage borrower-specific protection lifecycle (Band Model)");
 
 // --- Actor Scope ---
 
@@ -36,43 +39,26 @@ actorScope.task("check", "Check ETH and DAI balances of an actor")
         await checkBalance(taskArgs);
     });
 
-// --- Loan Scope ---
+// --- Gbufr Scope (Public API) ---
 
-loanScope.task("open", "Open a new MakerDAO Vault (Loan)")
-    .addOptionalParam("eth", "Amount of ETH to deposit", "1.0")
-    .addOptionalParam("dai", "Amount of DAI to draw", "100")
-    .addOptionalParam("actor", "Actor name (signer)")
-    .addOptionalParam("scenario", "Path to scenario JSON file")
-    .setAction(async (taskArgs) => {
-        await openVault(taskArgs);
-    });
-
-loanScope.task("introspect", "Comprehensive health and state report of a loan")
+gbufrScope.task("introspect", "Comprehensive health and state report of a loan")
     .addParam("borrower", "Name of the borrower")
     .addParam("scenario", "Path to scenario JSON file")
     .setAction(async (taskArgs) => {
         await introspectLoan(taskArgs);
     });
 
-loanScope.task("peglock", "Activate protection (peglock) for a vault")
-    .addParam("actor", "Borrower name (signer/owner)")
-    .addParam("scenario", "Path to scenario JSON file")
-    .setAction(async (taskArgs) => {
-        // Re-using protectVault from borrower.ts
-        await protectVault(taskArgs);
-    });
-
-loanScope.task("reclaim", "Reclaim a vault if protection activation failed")
+gbufrScope.task("quote", "Get a quote for protection (Band Model)")
     .addParam("actor", "Borrower name")
+    .addOptionalParam("duration", "Protection duration in days", "30")
+    .addOptionalParam("drops", "Number of price drops to survive", "3")
+    .addOptionalParam("pool", "Pool type (Instant, Underwriter)", "Instant")
     .addParam("scenario", "Path to scenario JSON file")
     .setAction(async (taskArgs) => {
-        const { reclaimVault } = require("../scripts/actors/loan-reclaim");
-        await reclaimVault(taskArgs);
+        await getQuote(taskArgs);
     });
 
-// --- Borrower Scope (Band Model specific) ---
-
-borrowerScope.task("buy", "Buy protection for a vault (Band Model)")
+gbufrScope.task("fund", "Buy protection for a vault (Band Model)")
     .addParam("actor", "Borrower name")
     .addOptionalParam("duration", "Protection duration in days", "30")
     .addOptionalParam("drops", "Number of price drops to survive", "3")
@@ -82,38 +68,7 @@ borrowerScope.task("buy", "Buy protection for a vault (Band Model)")
         await buyProtection(taskArgs);
     });
 
-borrowerScope.task("refill", "Proactively refill vault collateral (Simulated)")
-    .addParam("actor", "Borrower name")
-    .addParam("amount", "Amount of ETH to inject")
-    .addParam("scenario", "Path to scenario JSON file")
-    .setAction(async (taskArgs) => {
-        await refillVault(taskArgs);
-    });
-
-borrowerScope.task("authorize", "Authorize a protector on the Ghost Buffer")
-    .addParam("actor", "Borrower name")
-    .addParam("protection", "Protection contract address")
-    .addParam("buffer", "Ghost Buffer address")
-    .addParam("scenario", "Path to scenario JSON file")
-    .setAction(async (taskArgs) => {
-        await authorizeProtector({
-            ...taskArgs,
-            protectionAddr: taskArgs.protection,
-            ghostBufferAddr: taskArgs.buffer
-        });
-    });
-
-// --- Peglock Scope (Infrastructure) ---
-
-peglockScope.task("check", "Check Health Factor for a protected vault")
-    .addParam("borrower", "Borrower name")
-    .addParam("scenario", "Path to scenario JSON file")
-    .setAction(async (taskArgs) => {
-        const { checkHf } = require("../scripts/actors/bot");
-        await checkHf(taskArgs);
-    });
-
-peglockScope.task("deploy", "Deploy a MakerProtectionContract (Peglock) for a vault")
+gbufrScope.task("secure", "Deploy a MakerProtectionContract (Peglock) for a vault")
     .addParam("borrower", "Borrower name")
     .addOptionalParam("ratio", "Target collateral ratio", "200")
     .addOptionalParam("actor", "Bot signer name (optional)")
@@ -128,14 +83,14 @@ peglockScope.task("deploy", "Deploy a MakerProtectionContract (Peglock) for a va
         });
     });
 
-peglockScope.task("compute", "Calculate ETH needed for vault restoration")
-    .addParam("borrower", "Borrower name")
+gbufrScope.task("activate", "Activate protection (link vault to protection contract)")
+    .addParam("actor", "Borrower name (signer/owner)")
     .addParam("scenario", "Path to scenario JSON file")
     .setAction(async (taskArgs) => {
-        await computeTopup(taskArgs);
+        await protectVault(taskArgs);
     });
 
-peglockScope.task("execute", "Trigger a top-up (rescue) transaction")
+gbufrScope.task("execute", "Trigger a top-up (rescue) transaction")
     .addParam("borrower", "Borrower name")
     .addOptionalParam("actor", "Bot signer name")
     .addParam("scenario", "Path to scenario JSON file")
@@ -143,24 +98,36 @@ peglockScope.task("execute", "Trigger a top-up (rescue) transaction")
         await topup(taskArgs);
     });
 
-// --- Buffer Scope ---
+// --- Pool Scope ---
 
-bufferScope.task("deposit", "Deposit ETH into the Ghost Buffer (for rescue liquidity)")
-    .addOptionalParam("actor", "Signer name (defaults to borrower)")
-    .addParam("borrower", "Vault owner's name")
-    .addParam("amount", "Amount of ETH to deposit")
+poolScope.task("deploy", "Deploy a new InstantUnderwriterPool")
+    .addParam("name", "Name of the pool")
+    .addParam("actor", "Manager name")
     .addParam("scenario", "Path to scenario JSON file")
     .setAction(async (taskArgs) => {
-        await depositIntoBuffer(taskArgs);
+        const { deployPool } = require("../scripts/actors/pool");
+        await deployPool(taskArgs);
     });
 
-bufferScope.task("withdraw", "Withdraw funds from a Ghost Buffer if activation failed")
-    .addOptionalParam("actor", "Signer name (defaults to underwriter/bot)")
-    .addParam("borrower", "Vault owner's name")
+poolScope.task("stake", "Stake DAI into the pool")
+    .addParam("name", "Name of the pool")
+    .addParam("actor", "Underwriter name")
+    .addParam("amount", "Amount of DAI to stake")
     .addParam("scenario", "Path to scenario JSON file")
     .setAction(async (taskArgs) => {
-        const { withdrawFromBuffer } = require("../scripts/actors/buffer-withdraw");
-        await withdrawFromBuffer(taskArgs);
+        const { stakeInPool } = require("../scripts/actors/pool");
+        await stakeInPool(taskArgs);
+    });
+
+poolScope.task("fund", "Request liquidity for a vault from a pool")
+    .addParam("name", "Name of the pool")
+    .addParam("actor", "Borrower name")
+    .addParam("amount", "Buffer amount to request (DAI)")
+    .addParam("duration", "Duration in seconds")
+    .addParam("scenario", "Path to scenario JSON file")
+    .setAction(async (taskArgs) => {
+        const { buyProtectionFromPool } = require("../scripts/actors/pool");
+        await buyProtectionFromPool(taskArgs);
     });
 
 // --- Oracle Scope ---
@@ -181,34 +148,67 @@ oracleScope.task("forward", "Fast-forward time on the local network")
         await fastForward(taskArgs);
     });
 
-// --- Pool Scope (InstantUnderwriterPool) ---
-const poolScope = scope("pool", "Manage InstantUnderwriterPool operations");
+// --- Internal/Utility Tasks (Loan) ---
 
-poolScope.task("deploy", "Deploy a new InstantUnderwriterPool")
-    .addParam("actor", "Manager name")
-    .addParam("scenario", "Path to scenario JSON file")
+loanScope.task("open", "Open a new MakerDAO Vault (Loan)")
+    .addOptionalParam("eth", "Amount of ETH to deposit", "1.0")
+    .addOptionalParam("dai", "Amount of DAI to draw", "100")
+    .addOptionalParam("actor", "Actor name (signer)")
+    .addOptionalParam("scenario", "Path to scenario JSON file")
     .setAction(async (taskArgs) => {
-        const { deployPool } = require("../scripts/actors/pool");
-        await deployPool(taskArgs);
+        await openVault(taskArgs);
     });
 
-poolScope.task("stake", "Stake DAI into the pool")
-    .addParam("actor", "Underwriter name")
-    .addParam("amount", "Amount of DAI to stake")
+loanScope.task("introspect", "Comprehensive health and state report of a loan")
+    .addParam("borrower", "Name of the borrower")
     .addParam("scenario", "Path to scenario JSON file")
     .setAction(async (taskArgs) => {
-        const { stakeInPool } = require("../scripts/actors/pool");
-        await stakeInPool(taskArgs);
+        await introspectLoan(taskArgs);
     });
 
-poolScope.task("buy", "Buy protection for a vault from the pool")
+loanScope.task("reclaim", "Reclaim a vault if protection activation failed")
     .addParam("actor", "Borrower name")
-    .addParam("amount", "Buffer amount to request (DAI)")
-    .addParam("duration", "Duration in seconds")
     .addParam("scenario", "Path to scenario JSON file")
     .setAction(async (taskArgs) => {
-        const { buyProtectionFromPool } = require("../scripts/actors/pool");
-        await buyProtectionFromPool(taskArgs);
+        const { reclaimVault } = require("../scripts/actors/loan-reclaim");
+        await reclaimVault(taskArgs);
+    });
+
+// --- Internal/Utility Tasks (Peglock) ---
+
+peglockScope.task("check", "Check Health Factor for a protected vault")
+    .addParam("borrower", "Borrower name")
+    .addParam("scenario", "Path to scenario JSON file")
+    .setAction(async (taskArgs) => {
+        const { checkHf } = require("../scripts/actors/bot");
+        await checkHf(taskArgs);
+    });
+
+peglockScope.task("compute", "Calculate ETH needed for vault restoration")
+    .addParam("borrower", "Borrower name")
+    .addParam("scenario", "Path to scenario JSON file")
+    .setAction(async (taskArgs) => {
+        await computeTopup(taskArgs);
+    });
+
+// --- Internal/Utility Tasks (Buffer) ---
+
+bufferScope.task("deposit", "Deposit ETH into the Ghost Buffer (for rescue liquidity)")
+    .addOptionalParam("actor", "Signer name (defaults to borrower)")
+    .addParam("borrower", "Vault owner's name")
+    .addParam("amount", "Amount of ETH to deposit")
+    .addParam("scenario", "Path to scenario JSON file")
+    .setAction(async (taskArgs) => {
+        await depositIntoBuffer(taskArgs);
+    });
+
+bufferScope.task("withdraw", "Withdraw funds from a Ghost Buffer if activation failed")
+    .addOptionalParam("actor", "Signer name (defaults to underwriter/bot)")
+    .addParam("borrower", "Vault owner's name")
+    .addParam("scenario", "Path to scenario JSON file")
+    .setAction(async (taskArgs) => {
+        const { withdrawFromBuffer } = require("../scripts/actors/buffer-withdraw");
+        await withdrawFromBuffer(taskArgs);
     });
 
 // --- Morpho Scope ---

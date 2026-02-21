@@ -74,6 +74,7 @@ export interface Scenario {
     actors: ActorData[];
     parameters: Record<string, any>;
     sequence: SequenceEntry[];
+    system?: Record<string, any>;
 }
 
 import { IERC20_ABI } from "../../test/abis";
