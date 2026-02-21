@@ -1,5 +1,10 @@
 # Simulation Log: Gbufr Protocol (Refactored)
 
+## 0. Start the ethereum node(in a separate terminal)
+```bash
+ npm run localnet:prepare
+```
+
 This log documents the end-to-end verification of the **Gbufr** protection system using the new naming scheme. Executed on `localnet` using scenario `simulation-gbufr-v1.json`.
 
 ## 1. Environment & Actor Setup
