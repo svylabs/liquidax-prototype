@@ -22,6 +22,7 @@ import {
 import { getWallet, log, loadScenario, updateScenarioActor, getActor } from "./actor-utils";
 
 interface OpenVaultArgs {
+    name: string;
     eth?: string;
     dai?: string;
     scenario?: string;
@@ -30,7 +31,7 @@ interface OpenVaultArgs {
 
 export async function openVault(params: OpenVaultArgs) {
     const { ethers } = require("hardhat");
-    const { eth: ethAmount = "1.0", dai: daiAmount = "100", scenario: scenarioPath, actor: actorName } = params;
+    const { name: loanName, eth: ethAmount = "1.0", dai: daiAmount = "100", scenario: scenarioPath, actor: actorName } = params;
 
     let wallet;
     if (scenarioPath && actorName) {
@@ -62,9 +63,9 @@ export async function openVault(params: OpenVaultArgs) {
 
     const vat = await ethers.getContractAt(IVAT_ABI, MCD_VAT);
     const { dust } = await vat.ilks(ILK_ETH_A);
-    log.info(`DEBUG: Dust Limit for ETH-A is ${Number(dust / 10n ** 40n) / 1e5} DAI`);
+    log.info(`DEBUG: Dust Limit for ETH-A is ${Number(dust / 10n * 10n ** 36n) / 1e5} DAI`);
 
-    log.info(`Depositing ${ethAmount} ETH and borrowing ${daiAmount} DAI...`);
+    log.info(`Opening named loan '${loanName}' depositing ${ethAmount} ETH and borrowing ${daiAmount} DAI...`);
 
     const openLockDrawCalldata = proxyActions.interface.encodeFunctionData(
         "openLockETHAndDraw",
@@ -73,7 +74,7 @@ export async function openVault(params: OpenVaultArgs) {
 
     const tx = await proxy.execute(PROXY_ACTIONS, openLockDrawCalldata, {
         value: lockEth,
-        gasLimit: 8_000_000, // Increased limit for fork stability
+        gasLimit: 8_000_000,
     });
 
     log.info(`Transaction sent: ${tx.hash}`);
@@ -98,16 +99,20 @@ export async function openVault(params: OpenVaultArgs) {
     const formattedBalance = ethers.formatEther(balance);
     log.success(`New DAI Balance: ${formattedBalance} DAI`);
 
-    if (scenarioPath && actorName) {
-        updateScenarioActor(scenarioPath, actorName, (actor) => {
-            actor.state.cdpId = cdpId;
-            actor.state.ethDeposited = (Number(actor.state.ethDeposited) || 0) + Number(ethAmount);
-            actor.state.daiBorrowed = (Number(actor.state.daiBorrowed) || 0) + Number(daiAmount);
+    if (scenarioPath) {
+        const { updateNamedEntity } = require("./actor-utils");
+        updateNamedEntity(scenarioPath, "loans", loanName, {
+            cdpId,
+            owner: actorName || "unknown",
+            ethDeposited: ethAmount,
+            daiBorrowed: daiAmount,
+            isProtected: false
         });
-        log.info(`Scenario ${scenarioPath} updated for actor ${actorName}.`);
+        log.info(`Scenario ${scenarioPath} updated with named loan '${loanName}'.`);
     }
 
     return {
+        name: loanName,
         cdpId,
         ethDeposited: ethAmount,
         daiBorrowed: daiAmount,
@@ -155,51 +160,72 @@ export async function checkBalance(params: CheckBalanceArgs) {
 }
 
 interface ProtectVaultArgs {
+    loan: string;
+    gbufr: string;
     scenario: string;
-    actor: string;
+    actor?: string;
 }
 
 export async function protectVault(params: ProtectVaultArgs) {
     const { ethers } = require("hardhat");
-    const { scenario: scenarioPath, actor: actorName } = params;
+    const { loan: loanName, gbufr: gbufrName, scenario: scenarioPath, actor: actorName } = params;
 
-    if (!scenarioPath || !actorName) {
-        throw new Error("Missing actor name or scenario path");
+    if (!scenarioPath || !loanName || !gbufrName) {
+        throw new Error("Missing loan name, gbufr name or scenario path");
     }
 
     const scenario = loadScenario(scenarioPath);
-    const actor = getActor(scenario, actorName);
-    if (!actor) throw new Error(`Actor ${actorName} not found in scenario`);
+    const loan = scenario.parameters.loans?.[loanName];
+    if (!loan) throw new Error(`Loan ${loanName} not found in scenario`);
 
-    const cdpId = actor.state.cdpId;
-    const protectionAddr = actor.state.protectionAddr;
+    const gbufr = scenario.parameters.gbufrs?.[gbufrName];
+    if (!gbufr) throw new Error(`GhostBuffer ${gbufrName} not found in scenario`);
 
-    if (!cdpId || cdpId === "TBD") throw new Error("CDP ID not found in actor state");
-    if (!protectionAddr) throw new Error("Protection address not found in actor state. Deploy it first.");
+    const borrowerActor = getActor(scenario, loan.owner);
+    if (!borrowerActor) throw new Error(`Actor ${loan.owner} (owner of loan ${loanName}) not found`);
 
-    const wallet = await getWallet(actor.privateKey);
-    const userAddr = await wallet.getAddress();
+    const cdpId = loan.cdpId;
+    const protectionAddr = gbufr.address;
 
-    const registry = await ethers.getContractAt(IPROXY_REGISTRY_ABI, PROXY_REGISTRY, wallet);
+    if (!cdpId || cdpId === "TBD") throw new Error("CDP ID not found in loan state");
+
+    // Wallet for the transaction (defaults to loan owner)
+    let signerWallet;
+    if (actorName) {
+        const actor = getActor(scenario, actorName);
+        if (!actor) throw new Error(`Actor ${actorName} not found`);
+        signerWallet = await getWallet(actor.privateKey);
+    } else {
+        signerWallet = await getWallet(borrowerActor.privateKey);
+    }
+
+    const userAddr = await signerWallet.getAddress();
+
+    const registry = await ethers.getContractAt(IPROXY_REGISTRY_ABI, PROXY_REGISTRY, signerWallet);
     let proxyAddr = await registry.proxies(userAddr);
     if (proxyAddr === ethers.ZeroAddress) throw new Error("DSProxy not found for borrower");
 
-    const proxy = await ethers.getContractAt(IDS_PROXY_ABI, proxyAddr, wallet);
-    const proxyActions = await ethers.getContractAt(IPROXY_ACTIONS_ABI, PROXY_ACTIONS, wallet);
+    const proxy = await ethers.getContractAt(IDS_PROXY_ABI, proxyAddr, signerWallet);
+    const proxyActions = await ethers.getContractAt(IPROXY_ACTIONS_ABI, PROXY_ACTIONS, signerWallet);
 
-    log.info(`Transferring Vault ${cdpId} to ProtectionContract ${protectionAddr}...`);
+    log.info(`Transferring Vault ${cdpId} (Loan: ${loanName}) to ProtectionContract ${protectionAddr}...`);
 
     const giveCalldata = proxyActions.interface.encodeFunctionData("give", [CDP_MANAGER, cdpId, protectionAddr]);
     const tx = await proxy.execute(PROXY_ACTIONS, giveCalldata);
     await tx.wait();
 
-    log.success(`Vault ${cdpId} protected! Ownership transferred to ${protectionAddr}`);
+    log.success(`Vault ${cdpId} (Loan: ${loanName}) protected! Ownership transferred to ${protectionAddr} (Gbufr: ${gbufrName})`);
 
-    updateScenarioActor(scenarioPath, actorName, (a) => {
-        a.state.isProtected = true;
+    const { updateNamedEntity } = require("./actor-utils");
+    updateNamedEntity(scenarioPath, "loans", loanName, {
+        ...loan,
+        isProtected: true,
+        protectionAddr,
+        gbufrName
     });
 
     return {
+        loan: loanName,
         cdpId,
         protectionAddr,
         txHash: tx.hash
@@ -257,45 +283,38 @@ export async function depositEth(params: BorrowerDepositEthArgs) {
 }
 
 interface BuyProtectionArgs {
-    actor: string;
+    loan: string;
     scenario: string;
     duration?: string;
     drops?: string;
-    pool?: string;
+    pool?: string; // pool name
+    actor?: string; // signer
 }
 
 export async function getQuote(params: BuyProtectionArgs) {
     const { ethers } = require("hardhat");
-    const { actor: actorName, scenario: scenarioPath, duration = "30", drops = "3", pool: poolType = "Instant" } = params;
+    const { loan: loanName, scenario: scenarioPath, duration = "30", drops = "3", pool: poolName = "MainPool" } = params;
 
     const scenario = loadScenario(scenarioPath);
-    const actor = getActor(scenario, actorName);
-    if (!actor) throw new Error(`Actor ${actorName} not found`);
+    const loan = scenario.parameters.loans?.[loanName];
+    if (!loan) throw new Error(`Loan '${loanName}' not found in scenario`);
 
-    let poolAddr;
-    if (scenario.parameters.pools && scenario.parameters.pools[poolType]) {
-        poolAddr = scenario.parameters.pools[poolType];
-    } else if (scenario.system && scenario.system.pools && scenario.system.pools[poolType]) {
-        poolAddr = scenario.system.pools[poolType];
-    } else if (poolType === "Instant" && scenario.parameters.poolAddr) {
-        poolAddr = scenario.parameters.poolAddr;
-    } else {
-        poolAddr = (scenario as any).system?.[poolType === "Instant" ? "instantPool" : "underwriterPool"];
-    }
-
+    const poolAddr = scenario.parameters.pools?.[poolName];
     if (!poolAddr) {
-        log.error(`Available pools: ${JSON.stringify(scenario.parameters.pools || scenario.system?.pools || {})}`);
-        throw new Error(`Pool '${poolType}' address not found in scenario`);
+        throw new Error(`Pool '${poolName}' address not found in scenario. Available pools: ${JSON.stringify(scenario.parameters.pools || {})}`);
     }
-    log.info(`[Quote] Using pool '${poolType}' at ${poolAddr}`);
+    log.info(`[Quote] Using loan '${loanName}' (Debt: ${loan.daiBorrowed} DAI) and pool '${poolName}' at ${poolAddr}`);
 
-    const wallet = await getWallet(actor.privateKey);
+    const borrowerActor = getActor(scenario, loan.owner);
+    if (!borrowerActor) throw new Error(`Actor ${loan.owner} not found`);
+
+    const wallet = await getWallet(borrowerActor.privateKey);
     const pool = await ethers.getContractAt([
         "function getPrice(uint256,uint256) view returns (uint256)",
         "function calculateSurvivalBuffer(uint256,uint256,uint256,uint256) view returns (uint256)",
     ], poolAddr, wallet);
 
-    const debtWei = ethers.parseEther(String(actor.state.daiBorrowed || "1000"));
+    const debtWei = ethers.parseEther(String(loan.daiBorrowed || "1000"));
     const currentPrice = ethers.parseUnits("2500", 27);
     const ltv = 8000;
 
@@ -317,12 +336,25 @@ export async function getQuote(params: BuyProtectionArgs) {
 
 export async function buyProtection(params: BuyProtectionArgs) {
     const { ethers } = require("hardhat");
-    const { actor: actorName, scenario: scenarioPath, duration = "30", drops = "3", pool: poolType = "Instant" } = params;
+    const { loan: loanName, scenario: scenarioPath, duration = "30", drops = "3", pool: poolName = "MainPool", actor: actorName } = params;
 
     const quote = await getQuote(params);
     const scenario = loadScenario(scenarioPath);
-    const actor = getActor(scenario, actorName)!;
-    const wallet = await getWallet(actor.privateKey);
+    const loan = scenario.parameters.loans?.[loanName];
+    if (!loan) throw new Error(`Loan ${loanName} not found`);
+
+    const borrowerActor = getActor(scenario, loan.owner);
+    if (!borrowerActor) throw new Error(`Actor ${loan.owner} not found`);
+
+    // Signer wallet
+    let wallet;
+    if (actorName) {
+        const actor = getActor(scenario, actorName);
+        if (!actor) throw new Error(`Actor ${actorName} not found`);
+        wallet = await getWallet(actor.privateKey);
+    } else {
+        wallet = await getWallet(borrowerActor.privateKey);
+    }
 
     const pool = await ethers.getContractAt([
         "function requestLiquidity(uint256,uint256,address) payable returns (address)",
@@ -332,21 +364,24 @@ export async function buyProtection(params: BuyProtectionArgs) {
     const premiumWei = ethers.parseEther(quote.premium);
     const durationSec = Number(duration) * 86400;
 
-    log.info(`Buying protection from Pool ${quote.poolAddr}...`);
-    const protectionAddr = actor.state.protectionAddr;
-    if (!protectionAddr) throw new Error("Deploy protection contract first");
+    log.info(`Buying protection for loan '${loanName}' from Pool ${quote.poolAddr}...`);
+    const protectionAddr = loan.protectionAddr;
+    if (!protectionAddr) throw new Error(`Loan '${loanName}' has no protection contract linked. Use 'gbufr link' first.`);
 
     const tx = await pool.requestLiquidity(bufferAmountWei, durationSec, protectionAddr, { value: premiumWei });
     await tx.wait();
 
-    log.success(`Protection funded for ${protectionAddr}!`);
+    log.success(`Protection funded for loan '${loanName}' via GhostBuffer ${protectionAddr}!`);
 
-    updateScenarioActor(scenarioPath, actorName, (a) => {
-        a.state.ghostBufferAddr = protectionAddr;
-        a.state.premiumPaid = quote.premium;
+    const { updateNamedEntity } = require("./actor-utils");
+    updateNamedEntity(scenarioPath, "loans", loanName, {
+        ...loan,
+        premiumPaid: quote.premium,
+        lastBufferAmount: quote.bufferAmount
     });
 
     return {
+        loan: loanName,
         protectionAddr,
         premium: quote.premium,
         txHash: tx.hash
@@ -400,6 +435,7 @@ export const actions: Record<string, (args: string[]) => Promise<any>> = {
     "open-vault": async (args: string[]) => {
         const params = parseArgs(args);
         return openVault({
+            name: params.name,
             eth: params.eth,
             dai: params.dai,
             scenario: params.scenario,
@@ -416,6 +452,8 @@ export const actions: Record<string, (args: string[]) => Promise<any>> = {
     "protect-vault": async (args: string[]) => {
         const params = parseArgs(args);
         return protectVault({
+            loan: params.loan,
+            gbufr: params.gbufr,
             scenario: params.scenario,
             actor: params.actor
         });
@@ -431,11 +469,12 @@ export const actions: Record<string, (args: string[]) => Promise<any>> = {
     "buy-protection": async (args: string[]) => {
         const params = parseArgs(args);
         return buyProtection({
-            actor: params.actor,
+            loan: params.loan,
             scenario: params.scenario,
             duration: params.duration,
             drops: params.drops,
-            pool: params.pool
+            pool: params.pool,
+            actor: params.actor
         });
     },
     "authorize-protector": async (args: string[]) => {

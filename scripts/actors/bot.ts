@@ -12,6 +12,7 @@ import {
 import { IVAT_ABI, ICDP_MANAGER_ABI, ISPOTTER_ABI } from "../../test/abis";
 
 interface DeployProtectionArgs {
+    name: string;
     borrower: string;
     ratio?: string;
     actor?: string;
@@ -23,10 +24,10 @@ interface DeployProtectionArgs {
 
 export async function deployProtection(params: DeployProtectionArgs) {
     const { ethers } = require("hardhat");
-    const { borrower: borrowerName, ratio: targetRatio = "200", actor: botName, scenario: scenarioPath, model = "FillOrKill", duration, minBuffer: minBufferIn } = params;
+    const { name: gbufrName, borrower: borrowerName, ratio: targetRatio = "200", actor: botName, scenario: scenarioPath, model = "FillOrKill", duration, minBuffer: minBufferIn } = params;
 
-    if (!borrowerName || !scenarioPath) {
-        throw new Error("Missing borrower name or scenario path");
+    if (!gbufrName || !borrowerName || !scenarioPath) {
+        throw new Error("Missing gbufr name, borrower name or scenario path");
     }
 
     const scenario = loadScenario(scenarioPath);
@@ -85,12 +86,14 @@ export async function deployProtection(params: DeployProtectionArgs) {
     await protection.waitForDeployment();
     const protectionAddr = await protection.getAddress();
 
-    log.success(`GhostBuffer deployed at: ${protectionAddr} by bot ${botName || "default"}`);
+    log.success(`GhostBuffer '${gbufrName}' deployed at: ${protectionAddr} by bot ${botName || "default"}`);
 
-    updateScenarioActor(scenarioPath, borrowerName, (actor) => {
-        actor.state.protectionAddr = protectionAddr;
-        actor.state.triggerHF = "1.1";
-        actor.state.targetHF = "1.2";
+    const { updateNamedEntity } = require("./actor-utils");
+    updateNamedEntity(scenarioPath, "gbufrs", gbufrName, {
+        address: protectionAddr,
+        borrower: borrowerName,
+        triggerHF: "1.1",
+        targetHF: "1.2"
     });
 
     return {
@@ -193,29 +196,29 @@ export async function checkHf(params: CheckHfArgs) {
 
 interface TopupArgs {
     actor?: string;
-    borrower: string;
+    loan: string;
     scenario: string;
 }
 
 export async function topup(params: TopupArgs) {
     const { ethers } = require("hardhat");
-    const { actor: botName, borrower: borrowerName, scenario: scenarioPath } = params;
+    const { actor: botName, loan: loanName, scenario: scenarioPath } = params;
 
-    if (!borrowerName || !scenarioPath) {
-        throw new Error("Missing arguments: borrower, scenario");
+    if (!loanName || !scenarioPath) {
+        throw new Error("Missing arguments: loan, scenario");
     }
 
     const scenario = loadScenario(scenarioPath);
-    const borrower = getActor(scenario, borrowerName);
-    if (!borrower) throw new Error(`Borrower ${borrowerName} not found in scenario`);
+    const loan = scenario.parameters.loans?.[loanName];
+    if (!loan) throw new Error(`Loan '${loanName}' not found in scenario`);
 
-    const protectionAddr = borrower.state.protectionAddr;
-    if (!protectionAddr) throw new Error(`Borrower ${borrowerName} does not have a protection contract`);
+    const protectionAddr = loan.protectionAddr;
+    if (!protectionAddr) throw new Error(`Loan '${loanName}' does not have a protection contract linked. Use 'gbufr link' first.`);
 
     const botActor = botName ? getActor(scenario, botName) : null;
     const wallet = botActor ? await getWallet(botActor.privateKey) : await getWallet();
 
-    log.info(`Bot ${botName || "default"} triggers protection for ${borrowerName}...`);
+    log.info(`Bot ${botName || "default"} triggers protection for loan '${loanName}'...`);
     log.info(`Initializing wallet for ${botName || "default"}...`);
     log.info(`Wallet for ${botName || "default"} is ${wallet.address}`);
 
@@ -271,7 +274,7 @@ export async function topup(params: TopupArgs) {
         log.info("No action needed (HF in safety/optimal zone).");
     }
 
-    log.success(`Protection routine completed for ${borrowerName}!`);
+    log.success(`Protection routine completed for loan '${loanName}'!`);
 
     return {
         txHash: tx.hash
@@ -368,6 +371,7 @@ export const actions: Record<string, (args: string[]) => Promise<any>> = {
     "deploy-protection": async (args: string[]) => {
         const params = parseArgs(args);
         return deployProtection({
+            name: params.name,
             borrower: params.borrower,
             ratio: params.ratio,
             actor: params.actor,
@@ -385,7 +389,7 @@ export const actions: Record<string, (args: string[]) => Promise<any>> = {
         const params = parseArgs(args);
         return topup({
             actor: params.actor,
-            borrower: params.borrower,
+            loan: params.loan,
             scenario: params.scenario
         });
     },

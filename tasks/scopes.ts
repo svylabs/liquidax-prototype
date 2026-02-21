@@ -42,35 +42,35 @@ actorScope.task("check", "Check ETH and DAI balances of an actor")
 // --- Gbufr Scope (Public API) ---
 
 gbufrScope.task("introspect", "Comprehensive health and state report of a loan")
-    .addParam("borrower", "Name of the borrower")
+    .addParam("loan", "Name of the loan")
     .addParam("scenario", "Path to scenario JSON file")
     .setAction(async (taskArgs) => {
         await introspectLoan(taskArgs);
     });
 
 gbufrScope.task("quote", "Get a quote for protection (Band Model)")
-    .addParam("actor", "Borrower name")
+    .addParam("loan", "Loan name")
     .addOptionalParam("duration", "Protection duration in days", "30")
     .addOptionalParam("drops", "Number of price drops to survive", "3")
-    .addOptionalParam("pool", "Pool type (Instant, Underwriter)", "Instant")
+    .addOptionalParam("pool", "Pool name", "MainPool") // Default to MainPool if not specified
     .addParam("scenario", "Path to scenario JSON file")
     .setAction(async (taskArgs) => {
         await getQuote(taskArgs);
     });
 
 gbufrScope.task("fund", "Buy protection for a vault (Band Model)")
-    .addParam("actor", "Borrower name")
+    .addParam("loan", "Loan name")
     .addOptionalParam("duration", "Protection duration in days", "30")
     .addOptionalParam("drops", "Number of price drops to survive", "3")
-    .addOptionalParam("pool", "Pool type (Instant, Underwriter)", "Instant")
+    .addOptionalParam("pool", "Pool name", "MainPool")
     .addParam("scenario", "Path to scenario JSON file")
     .setAction(async (taskArgs) => {
         await buyProtection(taskArgs);
     });
 
-gbufrScope.task("secure", "Deploy a MakerProtectionContract (Peglock) for a vault")
+gbufrScope.task("deploy", "Deploy a GhostBuffer for a borrower")
+    .addParam("name", "Name of the GhostBuffer")
     .addParam("borrower", "Borrower name")
-    .addOptionalParam("ratio", "Target collateral ratio", "200")
     .addOptionalParam("actor", "Bot signer name (optional)")
     .addOptionalParam("model", "Funding model (FillOrKill, Instant)", "FillOrKill")
     .addOptionalParam("duration", "Fill duration in seconds", "604800")
@@ -83,15 +83,17 @@ gbufrScope.task("secure", "Deploy a MakerProtectionContract (Peglock) for a vaul
         });
     });
 
-gbufrScope.task("activate", "Activate protection (link vault to protection contract)")
-    .addParam("actor", "Borrower name (signer/owner)")
+gbufrScope.task("link", "Link a loan to a GhostBuffer")
+    .addParam("loan", "Loan name")
+    .addParam("gbufr", "GhostBuffer name")
+    .addOptionalParam("actor", "Signer name (optional, defaults to loan owner)")
     .addParam("scenario", "Path to scenario JSON file")
     .setAction(async (taskArgs) => {
         await protectVault(taskArgs);
     });
 
 gbufrScope.task("execute", "Trigger a top-up (rescue) transaction")
-    .addParam("borrower", "Borrower name")
+    .addParam("loan", "Loan name")
     .addOptionalParam("actor", "Bot signer name")
     .addParam("scenario", "Path to scenario JSON file")
     .setAction(async (taskArgs) => {
@@ -151,6 +153,7 @@ oracleScope.task("forward", "Fast-forward time on the local network")
 // --- Internal/Utility Tasks (Loan) ---
 
 loanScope.task("open", "Open a new MakerDAO Vault (Loan)")
+    .addParam("name", "Name of the loan")
     .addOptionalParam("eth", "Amount of ETH to deposit", "1.0")
     .addOptionalParam("dai", "Amount of DAI to draw", "100")
     .addOptionalParam("actor", "Actor name (signer)")
@@ -160,7 +163,7 @@ loanScope.task("open", "Open a new MakerDAO Vault (Loan)")
     });
 
 loanScope.task("introspect", "Comprehensive health and state report of a loan")
-    .addParam("borrower", "Name of the borrower")
+    .addParam("loan", "Name of the loan")
     .addParam("scenario", "Path to scenario JSON file")
     .setAction(async (taskArgs) => {
         await introspectLoan(taskArgs);

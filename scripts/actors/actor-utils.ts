@@ -147,6 +147,21 @@ export function updateScenarioActor(scenarioPath: string, actorName: string, upd
     saveScenario(scenarioPath, scenario);
 }
 
+export function updateScenarioParameter(scenarioPath: string, key: string, value: any) {
+    const scenario = loadScenario(scenarioPath);
+    scenario.parameters = scenario.parameters || {};
+    scenario.parameters[key] = value;
+    saveScenario(scenarioPath, scenario);
+}
+
+export function updateNamedEntity(scenarioPath: string, section: "loans" | "gbufrs" | "pools", name: string, data: any) {
+    const scenario = loadScenario(scenarioPath);
+    scenario.parameters = scenario.parameters || {};
+    scenario.parameters[section] = scenario.parameters[section] || {};
+    scenario.parameters[section][name] = data;
+    saveScenario(scenarioPath, scenario);
+}
+
 export function recordSequence(
     scenarioPath: string,
     actorName: string,
