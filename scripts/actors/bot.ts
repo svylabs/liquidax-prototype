@@ -12,7 +12,8 @@ import {
 import { IVAT_ABI, ICDP_MANAGER_ABI, ISPOTTER_ABI } from "../../test/abis";
 
 interface DeployProtectionArgs {
-    borrower: string;
+    name: string;
+    loan: string;
     ratio?: string;
     actor?: string;
     scenario: string;
@@ -23,19 +24,23 @@ interface DeployProtectionArgs {
 
 export async function deployProtection(params: DeployProtectionArgs) {
     const { ethers } = require("hardhat");
-    const { borrower: borrowerName, ratio: targetRatio = "200", actor: botName, scenario: scenarioPath, model = "FillOrKill", duration, minBuffer: minBufferIn } = params;
+    const { name: gbufrName, loan: loanName, ratio: targetRatio = "200", actor: botName, scenario: scenarioPath, model = "FillOrKill", duration, minBuffer: minBufferIn } = params;
 
-    if (!borrowerName || !scenarioPath) {
-        throw new Error("Missing borrower name or scenario path");
+    if (!gbufrName || !loanName || !scenarioPath) {
+        throw new Error("Missing gbufr name, loan name or scenario path");
     }
 
     const scenario = loadScenario(scenarioPath);
-    const borrower = getActor(scenario, borrowerName);
-    if (!borrower) throw new Error(`Borrower ${borrowerName} not found in scenario`);
+    const loan = scenario.parameters.loans?.[loanName];
+    if (!loan) throw new Error(`Loan '${loanName}' not found in scenario`);
 
-    const cdpId = borrower.state.cdpId;
+    const borrowerName = loan.owner;
+    const borrower = getActor(scenario, borrowerName);
+    if (!borrower) throw new Error(`Borrower ${borrowerName} (owner of ${loanName}) not found in scenario`);
+
+    const cdpId = loan.cdpId;
     if (!cdpId || cdpId === "TBD") {
-        throw new Error(`Borrower ${borrowerName} does not have a valid cdpId in scenario`);
+        throw new Error(`Loan ${loanName} does not have a valid cdpId in scenario`);
     }
 
     let botWallet;
@@ -52,7 +57,7 @@ export async function deployProtection(params: DeployProtectionArgs) {
         botWallet = await getWallet();
     }
 
-    log.info(`Deploying MakerProtectionContract for borrower ${borrowerName} (CDP: ${cdpId})...`);
+    log.info(`Deploying GhostBuffer for borrower ${borrowerName} (CDP: ${cdpId})...`);
 
     const fillDuration = duration ? Number(duration) : 3600 * 24 * 7;
     const minBuffer = minBufferIn ? ethers.parseEther(minBufferIn) : ethers.parseEther("1000");
@@ -85,12 +90,14 @@ export async function deployProtection(params: DeployProtectionArgs) {
     await protection.waitForDeployment();
     const protectionAddr = await protection.getAddress();
 
-    log.success(`MakerProtectionContract deployed at: ${protectionAddr} by bot ${botName || "default"}`);
+    log.success(`GhostBuffer '${gbufrName}' deployed at: ${protectionAddr} by bot ${botName || "default"}`);
 
-    updateScenarioActor(scenarioPath, borrowerName, (actor) => {
-        actor.state.protectionAddr = protectionAddr;
-        actor.state.triggerHF = "1.1";
-        actor.state.targetHF = "1.2";
+    const { updateNamedEntity } = require("./actor-utils");
+    updateNamedEntity(scenarioPath, "gbufrs", gbufrName, {
+        address: protectionAddr,
+        borrower: borrowerName,
+        triggerHF: "1.1",
+        targetHF: "1.2"
     });
 
     return {
@@ -105,24 +112,28 @@ export async function deployProtection(params: DeployProtectionArgs) {
 }
 
 interface CheckHfArgs {
-    borrower: string;
+    loan: string;
     scenario: string;
 }
 
 export async function checkHf(params: CheckHfArgs) {
     const { ethers } = require("hardhat");
-    const { borrower: borrowerName, scenario: scenarioPath } = params;
+    const { loan: loanName, scenario: scenarioPath } = params;
 
-    if (!borrowerName || !scenarioPath) {
-        throw new Error("Missing arguments: borrower, scenario");
+    if (!loanName || !scenarioPath) {
+        throw new Error("Missing arguments: loan, scenario");
     }
 
     const scenario = loadScenario(scenarioPath);
-    const borrower = getActor(scenario, borrowerName);
-    if (!borrower) throw new Error(`Borrower ${borrowerName} not found in scenario`);
+    const loan = scenario.parameters.loans?.[loanName];
+    if (!loan) throw new Error(`Loan ${loanName} not found in scenario`);
 
-    const protectionAddr = borrower.state.protectionAddr;
-    if (!protectionAddr) throw new Error(`Borrower ${borrowerName} does not have a protection contract`);
+    const protectionAddr = loan.protectionAddr;
+    if (!protectionAddr) throw new Error(`Loan ${loanName} does not have a protection contract`);
+
+    const borrowerName = loan.owner;
+    const borrower = getActor(scenario, borrowerName);
+    if (!borrower) throw new Error(`Actor ${borrowerName} (owner of ${loanName}) not found`);
 
     const protection = await ethers.getContractAt([
         "function vat() view returns (address)",
@@ -169,7 +180,7 @@ export async function checkHf(params: CheckHfArgs) {
     const triggerNum = Number(ethers.formatEther(triggerHF));
     const ceilingNum = 1.35; // Standard EFFICIENCY_CEILING for prototype
 
-    log.info(`--- Vault Status (${borrowerName}) ---`);
+    log.info(`--- Vault Status (Loan: ${loanName}) ---`);
     log.info(`Current Price: $${Number(priceFormatted).toFixed(2)}`);
     log.info(`Band: [Floor: ${triggerNum.toFixed(2)}] < (Target: ${Number(ethers.formatEther(targetHF)).toFixed(2)}) < [Ceiling: ${ceilingNum.toFixed(2)}]`);
     log.info(`Current HF: ${hfNum.toFixed(4)}`);
@@ -183,6 +194,7 @@ export async function checkHf(params: CheckHfArgs) {
     }
 
     return {
+        loan: loanName,
         price: priceFormatted,
         triggerHF: ethers.formatEther(triggerHF),
         targetHF: ethers.formatEther(targetHF),
@@ -193,29 +205,29 @@ export async function checkHf(params: CheckHfArgs) {
 
 interface TopupArgs {
     actor?: string;
-    borrower: string;
+    loan: string;
     scenario: string;
 }
 
 export async function topup(params: TopupArgs) {
     const { ethers } = require("hardhat");
-    const { actor: botName, borrower: borrowerName, scenario: scenarioPath } = params;
+    const { actor: botName, loan: loanName, scenario: scenarioPath } = params;
 
-    if (!borrowerName || !scenarioPath) {
-        throw new Error("Missing arguments: borrower, scenario");
+    if (!loanName || !scenarioPath) {
+        throw new Error("Missing arguments: loan, scenario");
     }
 
     const scenario = loadScenario(scenarioPath);
-    const borrower = getActor(scenario, borrowerName);
-    if (!borrower) throw new Error(`Borrower ${borrowerName} not found in scenario`);
+    const loan = scenario.parameters.loans?.[loanName];
+    if (!loan) throw new Error(`Loan '${loanName}' not found in scenario`);
 
-    const protectionAddr = borrower.state.protectionAddr;
-    if (!protectionAddr) throw new Error(`Borrower ${borrowerName} does not have a protection contract`);
+    const protectionAddr = loan.protectionAddr;
+    if (!protectionAddr) throw new Error(`Loan '${loanName}' does not have a protection contract linked. Use 'gbufr link' first.`);
 
     const botActor = botName ? getActor(scenario, botName) : null;
     const wallet = botActor ? await getWallet(botActor.privateKey) : await getWallet();
 
-    log.info(`Bot ${botName || "default"} triggers protection for ${borrowerName}...`);
+    log.info(`Bot ${botName || "default"} triggers protection for loan '${loanName}'...`);
     log.info(`Initializing wallet for ${botName || "default"}...`);
     log.info(`Wallet for ${botName || "default"} is ${wallet.address}`);
 
@@ -271,7 +283,7 @@ export async function topup(params: TopupArgs) {
         log.info("No action needed (HF in safety/optimal zone).");
     }
 
-    log.success(`Protection routine completed for ${borrowerName}!`);
+    log.success(`Protection routine completed for loan '${loanName}'!`);
 
     return {
         txHash: tx.hash
@@ -279,24 +291,28 @@ export async function topup(params: TopupArgs) {
 }
 
 interface ComputeTopupArgs {
-    borrower: string;
+    loan: string;
     scenario: string;
 }
 
 export async function computeTopup(params: ComputeTopupArgs) {
     const { ethers } = require("hardhat");
-    const { borrower: borrowerName, scenario: scenarioPath } = params;
+    const { loan: loanName, scenario: scenarioPath } = params;
 
-    if (!borrowerName || !scenarioPath) {
-        throw new Error("Missing arguments: borrower, scenario");
+    if (!loanName || !scenarioPath) {
+        throw new Error("Missing arguments: loan, scenario");
     }
 
     const scenario = loadScenario(scenarioPath);
-    const borrower = getActor(scenario, borrowerName);
-    if (!borrower) throw new Error(`Borrower ${borrowerName} not found in scenario`);
+    const loan = scenario.parameters.loans?.[loanName];
+    if (!loan) throw new Error(`Loan ${loanName} not found in scenario`);
 
-    const protectionAddr = borrower.state.protectionAddr;
-    if (!protectionAddr) throw new Error(`Borrower ${borrowerName} does not have a protection contract`);
+    const protectionAddr = loan.protectionAddr;
+    if (!protectionAddr) throw new Error(`Loan ${loanName} does not have a protection contract`);
+
+    const borrowerName = loan.owner;
+    const borrower = getActor(scenario, borrowerName);
+    if (!borrower) throw new Error(`Borrower ${borrowerName} not found`);
 
     const protection = await ethers.getContractAt([
         "function vat() view returns (address)",
@@ -337,7 +353,7 @@ export async function computeTopup(params: ComputeTopupArgs) {
     const hf = (totalCollateralValueRAD * BigInt(1e18)) / (totalDebtValueRAD * mat / BigInt(1e27));
     const hfFormatted = ethers.formatEther(hf);
 
-    log.info(`--- Top-up Calculation (${borrowerName}) ---`);
+    log.info(`--- Top-up Calculation (Loan: ${loanName}) ---`);
     log.info(`Current HF: ${Number(hfFormatted).toFixed(4)}`);
     log.info(`Target HF: ${ethers.formatEther(targetHF)}`);
 
@@ -357,7 +373,7 @@ export async function computeTopup(params: ComputeTopupArgs) {
     log.info(`DAI repayment needed to reach ${ethers.formatEther(targetHF)} HF: ${Number(daiNeeded).toFixed(2)} DAI`);
 
     return {
-        borrower: borrowerName,
+        loan: loanName,
         currentHF: hfFormatted,
         targetHF: ethers.formatEther(targetHF),
         daiNeeded
@@ -368,7 +384,8 @@ export const actions: Record<string, (args: string[]) => Promise<any>> = {
     "deploy-protection": async (args: string[]) => {
         const params = parseArgs(args);
         return deployProtection({
-            borrower: params.borrower,
+            name: params.name,
+            loan: params.loan,
             ratio: params.ratio,
             actor: params.actor,
             scenario: params.scenario
@@ -377,7 +394,7 @@ export const actions: Record<string, (args: string[]) => Promise<any>> = {
     "check-hf": async (args: string[]) => {
         const params = parseArgs(args);
         return checkHf({
-            borrower: params.borrower,
+            loan: params.loan,
             scenario: params.scenario
         });
     },
@@ -385,14 +402,14 @@ export const actions: Record<string, (args: string[]) => Promise<any>> = {
         const params = parseArgs(args);
         return topup({
             actor: params.actor,
-            borrower: params.borrower,
+            loan: params.loan,
             scenario: params.scenario
         });
     },
     "compute-topup": async (args: string[]) => {
         const params = parseArgs(args);
         return computeTopup({
-            borrower: params.borrower,
+            loan: params.loan,
             scenario: params.scenario
         });
     }

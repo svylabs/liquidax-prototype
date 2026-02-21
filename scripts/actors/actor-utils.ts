@@ -74,6 +74,7 @@ export interface Scenario {
     actors: ActorData[];
     parameters: Record<string, any>;
     sequence: SequenceEntry[];
+    system?: Record<string, any>;
 }
 
 import { IERC20_ABI } from "../../test/abis";
@@ -143,6 +144,21 @@ export function updateScenarioActor(scenarioPath: string, actorName: string, upd
     const actor = getActor(scenario, actorName);
     if (!actor) throw new Error(`Actor ${actorName} not found in scenario`);
     updateFn(actor);
+    saveScenario(scenarioPath, scenario);
+}
+
+export function updateScenarioParameter(scenarioPath: string, key: string, value: any) {
+    const scenario = loadScenario(scenarioPath);
+    scenario.parameters = scenario.parameters || {};
+    scenario.parameters[key] = value;
+    saveScenario(scenarioPath, scenario);
+}
+
+export function updateNamedEntity(scenarioPath: string, section: "loans" | "gbufrs" | "pools", name: string, data: any) {
+    const scenario = loadScenario(scenarioPath);
+    scenario.parameters = scenario.parameters || {};
+    scenario.parameters[section] = scenario.parameters[section] || {};
+    scenario.parameters[section][name] = data;
     saveScenario(scenarioPath, scenario);
 }
 

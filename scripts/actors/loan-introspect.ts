@@ -3,27 +3,30 @@ import { MCD_VAT, MCD_SPOTTER, CDP_MANAGER, ILK_ETH_A, DAI } from "../../test/ad
 import { getWallet, log, loadScenario, getActor } from "./actor-utils";
 
 interface IntrospectArgs {
-    borrower: string;
+    loan: string;
     scenario: string;
 }
 
 export async function introspectLoan(params: IntrospectArgs) {
     const { ethers } = require("hardhat");
-    const { borrower: borrowerName, scenario: scenarioPath } = params;
+    const { loan: loanName, scenario: scenarioPath } = params;
 
     const scenario = loadScenario(scenarioPath);
-    const borrower = getActor(scenario, borrowerName);
-    if (!borrower) throw new Error(`Borrower ${borrowerName} not found in scenario`);
+    const loan = scenario.parameters.loans?.[loanName];
+    if (!loan) throw new Error(`Loan '${loanName}' not found in scenario`);
+
+    const borrower = getActor(scenario, loan.owner);
+    if (!borrower) throw new Error(`Borrower ${loan.owner} (owner of loan ${loanName}) not found`);
 
     const wallet = await getWallet(borrower.privateKey);
     const vat = await ethers.getContractAt(IVAT_ABI, MCD_VAT, wallet);
     const spotter = await ethers.getContractAt(ISPOTTER_ABI, MCD_SPOTTER, wallet);
     const manager = await ethers.getContractAt(ICDP_MANAGER_ABI, CDP_MANAGER, wallet);
 
-    const cdpId = borrower.state.cdpId;
+    const cdpId = loan.cdpId;
     if (!cdpId || cdpId === "TBD") {
-        log.info(`--- Loan Introspect: ${borrowerName} ---`);
-        log.warn("No active CDP found for this borrower.");
+        log.info(`--- Loan Introspect: ${loanName} ---`);
+        log.warn("No active CDP found for this loan.");
         return;
     }
 
@@ -63,26 +66,28 @@ export async function introspectLoan(params: IntrospectArgs) {
     // Ghost Buffer Balance
     let bufferBalance = "0.00";
     let assetSymbol = "DAI";
-    if (borrower.state.protectionAddr) {
+    const protectionAddr = loan.protectionAddr;
+
+    if (protectionAddr) {
         const protection = await ethers.getContractAt([
             "function asset() view returns (address)",
             "function totalBuffer() view returns (uint256)",
             "function totalUsed() view returns (uint256)"
-        ], borrower.state.protectionAddr);
+        ], protectionAddr);
 
-        const assetAddr = await protection.asset();
+        const assetAddr = await (protection as any).asset();
         const asset = await ethers.getContractAt(IERC20_ABI, assetAddr, wallet);
-        const bal = await asset.balanceOf(borrower.state.protectionAddr);
+        const bal = await asset.balanceOf(protectionAddr);
         bufferBalance = ethers.formatEther(bal);
 
         if (assetAddr.toLowerCase() === DAI.toLowerCase()) assetSymbol = "DAI";
         else assetSymbol = "ASSET";
     }
 
-    log.info(`--- Loan Introspect: ${borrowerName} (CDP: ${cdpId}) ---`);
-    log.info(`Status: ${borrower.state.isProtected ? "🛡️ PROTECTED" : "⚠️ UNPROTECTED"}`);
-    if (borrower.state.protectionAddr) {
-        log.info(`Peglock: ${borrower.state.protectionAddr}`);
+    log.info(`--- Loan Introspect: ${loanName} (CDP: ${cdpId}) ---`);
+    log.info(`Status: ${loan.isProtected ? "🛡️ PROTECTED" : "⚠️ UNPROTECTED"}`);
+    if (protectionAddr) {
+        log.info(`GhostBuffer: ${protectionAddr}`);
         log.info(`Buffer: ${Number(bufferBalance).toFixed(2)} ${assetSymbol}`);
     }
     log.info(`Collateral: ${Number(ethCollateral).toFixed(4)} ETH`);
@@ -93,9 +98,9 @@ export async function introspectLoan(params: IntrospectArgs) {
     log.info(`Liquidation Price: ~$${liquidationPrice.toFixed(2)}`);
 
     return {
-        borrower: borrowerName,
+        loan: loanName,
         cdpId,
-        isProtected: borrower.state.isProtected,
+        isProtected: loan.isProtected,
         ethCollateral,
         daiDebt,
         hf: hfFormatted,
