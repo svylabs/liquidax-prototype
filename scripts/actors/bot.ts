@@ -16,11 +16,14 @@ interface DeployProtectionArgs {
     ratio?: string;
     actor?: string;
     scenario: string;
+    model?: string;
+    duration?: string;
+    minBuffer?: string;
 }
 
 export async function deployProtection(params: DeployProtectionArgs) {
     const { ethers } = require("hardhat");
-    const { borrower: borrowerName, ratio: targetRatio = "200", actor: botName, scenario: scenarioPath } = params;
+    const { borrower: borrowerName, ratio: targetRatio = "200", actor: botName, scenario: scenarioPath, model = "FillOrKill", duration, minBuffer: minBufferIn } = params;
 
     if (!borrowerName || !scenarioPath) {
         throw new Error("Missing borrower name or scenario path");
@@ -51,21 +54,26 @@ export async function deployProtection(params: DeployProtectionArgs) {
 
     log.info(`Deploying MakerProtectionContract for borrower ${borrowerName} (CDP: ${cdpId})...`);
 
-    const ProtectionFactory = await ethers.getContractFactory("MakerProtectionContract", botWallet);
+    const fillDuration = duration ? Number(duration) : 3600 * 24 * 7;
+    const minBuffer = minBufferIn ? ethers.parseEther(minBufferIn) : ethers.parseEther("1000");
+    const fundingModel = model === "Instant" ? 1 : 0;
 
-    // Mapping 200% CR logic to HF for CLI compatibility or using explicit HF
-    // For this prototype, we'll assume triggerHF = 1.1 and targetHF = 1.2
-    const triggerHF = ethers.parseUnits("1.1", 18);
+    // Mapping 200% CR logic to HF for CLI compatibility
+    // targetRatio is e.g. "200" for 200%
+    // If targetRatio = 200, targetHF = 1.33? No, Maker mat is usually 1.5. 
+    // Let's stick to explicit HF for now or simple mapping.
+    // If user provides ratio=200, we'll use targetHF = 1.2 for now as in narration.
     const targetHF = ethers.parseUnits("1.2", 18);
-    const fillDuration = 3600 * 24 * 7; // 1 week
-    const minBuffer = ethers.parseEther("1000"); // Default 1000 DAI
+    const triggerHF = ethers.parseUnits("1.1", 18);
+
+    const ProtectionFactory = await ethers.getContractFactory("MakerProtectionContract", botWallet);
 
     const protection = await ProtectionFactory.deploy(
         borrower.address,
         fillDuration,
         minBuffer,
         DAI,
-        0, // FillOrKill
+        fundingModel,
         MCD_VAT,
         MCD_SPOTTER,
         CDP_MANAGER,

@@ -79,10 +79,10 @@ contract GhostBuffer is ReentrancyGuard {
 
         underwriterBufferContribution[msg.sender] += amount;
         totalBuffer += amount;
-
+        
         emit Deposited(msg.sender, amount);
 
-        if (totalBuffer >= minimumBuffer) {
+        if (totalBuffer >= minimumBuffer || fundingModel == FundingModel.Instant) {
             _activate();
         }
     }

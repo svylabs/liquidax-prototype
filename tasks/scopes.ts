@@ -61,6 +61,14 @@ loanScope.task("peglock", "Activate protection (peglock) for a vault")
         await protectVault(taskArgs);
     });
 
+loanScope.task("reclaim", "Reclaim a vault if protection activation failed")
+    .addParam("actor", "Borrower name")
+    .addParam("scenario", "Path to scenario JSON file")
+    .setAction(async (taskArgs) => {
+        const { reclaimVault } = require("../scripts/actors/loan-reclaim");
+        await reclaimVault(taskArgs);
+    });
+
 // --- Peglock Scope (Infrastructure) ---
 
 peglockScope.task("check", "Check Health Factor for a protected vault")
@@ -75,9 +83,15 @@ peglockScope.task("deploy", "Deploy a MakerProtectionContract (Peglock) for a va
     .addParam("borrower", "Borrower name")
     .addOptionalParam("ratio", "Target collateral ratio", "200")
     .addOptionalParam("actor", "Bot signer name (optional)")
+    .addOptionalParam("model", "Funding model (FillOrKill, Instant)", "FillOrKill")
+    .addOptionalParam("duration", "Fill duration in seconds", "604800")
+    .addOptionalParam("minbuffer", "Minimum buffer amount in DAI", "1000")
     .addParam("scenario", "Path to scenario JSON file")
     .setAction(async (taskArgs) => {
-        await deployProtection(taskArgs);
+        await deployProtection({
+            ...taskArgs,
+            minBuffer: taskArgs.minbuffer
+        });
     });
 
 peglockScope.task("compute", "Calculate ETH needed for vault restoration")
@@ -106,6 +120,15 @@ bufferScope.task("deposit", "Deposit ETH into the Ghost Buffer (for rescue liqui
         await depositIntoBuffer(taskArgs);
     });
 
+bufferScope.task("withdraw", "Withdraw funds from a Ghost Buffer if activation failed")
+    .addOptionalParam("actor", "Signer name (defaults to underwriter/bot)")
+    .addParam("borrower", "Vault owner's name")
+    .addParam("scenario", "Path to scenario JSON file")
+    .setAction(async (taskArgs) => {
+        const { withdrawFromBuffer } = require("../scripts/actors/buffer-withdraw");
+        await withdrawFromBuffer(taskArgs);
+    });
+
 // --- Oracle Scope ---
 
 oracleScope.task("update", "Simulate market price changes")
@@ -115,6 +138,43 @@ oracleScope.task("update", "Simulate market price changes")
     .addOptionalParam("scenario", "Path to scenario JSON file (for recording)")
     .setAction(async (taskArgs) => {
         await updatePrice(taskArgs);
+    });
+
+oracleScope.task("forward", "Fast-forward time on the local network")
+    .addParam("seconds", "Number of seconds to jump forward")
+    .setAction(async (taskArgs) => {
+        const { fastForward } = require("../scripts/actors/oracle");
+        await fastForward(taskArgs);
+    });
+
+// --- Pool Scope (InstantUnderwriterPool) ---
+const poolScope = scope("pool", "Manage InstantUnderwriterPool operations");
+
+poolScope.task("deploy", "Deploy a new InstantUnderwriterPool")
+    .addParam("actor", "Manager name")
+    .addParam("scenario", "Path to scenario JSON file")
+    .setAction(async (taskArgs) => {
+        const { deployPool } = require("../scripts/actors/pool");
+        await deployPool(taskArgs);
+    });
+
+poolScope.task("stake", "Stake DAI into the pool")
+    .addParam("actor", "Underwriter name")
+    .addParam("amount", "Amount of DAI to stake")
+    .addParam("scenario", "Path to scenario JSON file")
+    .setAction(async (taskArgs) => {
+        const { stakeInPool } = require("../scripts/actors/pool");
+        await stakeInPool(taskArgs);
+    });
+
+poolScope.task("buy", "Buy protection for a vault from the pool")
+    .addParam("actor", "Borrower name")
+    .addParam("amount", "Buffer amount to request (DAI)")
+    .addParam("duration", "Duration in seconds")
+    .addParam("scenario", "Path to scenario JSON file")
+    .setAction(async (taskArgs) => {
+        const { buyProtectionFromPool } = require("../scripts/actors/pool");
+        await buyProtectionFromPool(taskArgs);
     });
 
 // --- Morpho Scope ---

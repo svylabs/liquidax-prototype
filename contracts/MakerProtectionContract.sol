@@ -126,4 +126,15 @@ contract MakerProtectionContract is GhostBuffer {
         uint256 par = spotter.par();
         return (spot * mat) / par;
     }
+
+    /**
+     * @dev Allows the borrower to reclaim their vault if the protection failed to activate.
+     */
+    function reclaimVault() external {
+        require(msg.sender == borrower, "Only borrower");
+        require(!isActivated, "Already activated");
+        require(block.timestamp > activationDeadline, "Funding period not yet over");
+
+        cdpManager.give(cdpId, borrower);
+    }
 }
