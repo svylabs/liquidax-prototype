@@ -5,4 +5,5 @@ interface ICdpManager {
     function urns(uint256) external view returns (address);
     function ilks(uint256) external view returns (bytes32);
     function frob(uint256, int256, int256) external;
+    function give(uint256, address) external;
 }

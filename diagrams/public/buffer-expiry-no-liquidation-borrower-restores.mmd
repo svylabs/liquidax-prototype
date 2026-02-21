@@ -1,0 +1,31 @@
+sequenceDiagram
+    title Buffer Expiry — Case B1 (No Liquidation, Borrower Restores HF at Expiry)
+    autonumber
+
+    participant Caller as Anyone/Guardian
+    participant PC as Protection Contract
+    participant Lend as Lending Protocol
+    participant Borrower as Borrower
+    participant Pool as Underwriter Reserve Pool
+    participant Acc as Accounting
+
+    Caller->>PC: finalizeAtExpiry(bufferId)
+    PC->>Lend: readVaultHealth(vaultId)
+    Lend-->>PC: HF < minHF (unhealthy at expiry)
+
+    PC-->>Borrower: requestRestoreHF(deadline)
+    Borrower->>PC: supplyCollateralOrRepay(amount)
+    PC->>Lend: depositCollateral / repayDebt
+    Lend-->>PC: HF >= minHF (restored)
+
+    PC->>Acc: finalizePremium(bufferId)
+    Acc-->>PC: premiumSplitRecorded
+
+    opt buffer collateral is held in-vault
+        PC->>Lend: withdrawBufferCollateral(bufferAmount)
+        Lend-->>PC: collateral returned
+    end
+
+    PC->>Pool: returnPrincipal(bufferAmount)
+    Pool->>Acc: freeLiquidity += bufferAmount
+    PC-->>Borrower: bufferClosed(bufferId)

@@ -1,251 +1,94 @@
 # GBFR: Guardian Buffer Flash Reserve Protocol
 
-## Technical Whitepaper (Draft v0.3)
+## Technical Whitepaper (v0.5 - Dynamic Band Edition)
 
 ---
 
-### Abstract
+## Abstract
 
-The **Guardian Buffer Flash Reserve (GBFR)** protocol introduces an on-chain **contingent capital** mechanism for liquidation resilience in decentralized finance. GBFR enables *Just-in-Time (JIT) collateralization* by decoupling safety buffers from active loan positions until the precise moment they are required. Rather than forcing borrowers to over-collateralize at all times, GBFR allows risk buffers to be provisioned externally and programmatically committed to a vault, activating only under predefined stress conditions. This approach reduces opportunity cost for borrowers while creating a scalable yield framework for capital contributors.
+The **Guardian Buffer Flash Reserve (GBFR)** protocol introduces an on-chain mechanism for **dynamic first-loss capital buffers** to maximize capital efficiency in decentralized finance. GBFR allows borrowers to transition from passive over-collateralization to an active, **Bidirectional Rebalancing** model. 
+
+By binding external underwriter capital to specific vaults, GBFR creates a risk-efficiency band (1.10 - 1.15 - 1.20 HF) that automatically injects liquidity during market drops and reclaims "Idle Equity" during price rallies. This ensures that borrowers can maintain lean positions with minimal trapped capital, while underwriters receive a market-driven APR for providing safety-on-demand.
 
 ---
 
 ## 1. Introduction & Motivation
 
-Most DeFi lending systems rely on continuous over-collateralization to remain solvent under volatility. While effective, this design introduces structural inefficiencies:
+Most DeFi lending systems rely on the "Safe Margin" problem: borrowers must lock 150-200% of their debt value to avoid liquidations during volatile price swings.
 
-1. **Idle Capital:** Borrowers must lock excess collateral that produces limited or no yield, reducing capital efficiency.
-2. **Operational Fragility:** During rapid market drawdowns, vaults may become unsafe faster than borrowers can react due to oracle delays, network congestion, or human latency.
+1. **Capital Inefficiency:** Billions in "Idle Equity" sit non-productively in vaults just to act as a buffer.
+2. **Borrower Monitoring Burden:** Users must be "always-on" to sign collateral top-up transactions.
+3. **Liquidation Cascades:** Fixed liquidation penalties (often 13%) destroy borrower value and amplify market volatility.
 
-GBFR addresses these constraints by introducing an externalized collateral buffer that is *cryptographically committed* to a vault but remains off-loan until explicitly required. This buffer can be activated automatically when a vault’s Health Factor (HF) crosses a predefined threshold, creating a responsive safety margin that is dormant under normal conditions and active only during stress.
-
----
-
-## 2. Conceptual Framework: On-Chain Contingent Capital
-
-**Contingent capital** refers to capital that is pre-committed but becomes active only when predefined stress conditions occur. In traditional finance, contingent capital instruments (e.g., contingent convertible bonds) automatically convert or deploy capital when institutional solvency metrics deteriorate.
-
-GBFR implements contingent capital natively on-chain:
-
-* Capital is escrowed by contributors in advance.
-* Deployment conditions are deterministic and protocol-defined (e.g., HF thresholds).
-* Activation is automated and non-discretionary.
-* Capital remains off-balance-sheet for the borrower until triggered.
-
-By introducing programmable contingent capital, GBFR transforms static over-collateralization into dynamic, conditional liquidity provisioning. This design improves capital efficiency while strengthening systemic resilience during volatility spikes.
+GBFR addresses these via an **Automated Safety Band**. Instead of self-funding the entire margin, borrowers lease a **Ghost Buffer** sized for specific survival stages (e.g., 3-drop protection).
 
 ---
 
-## 3. System Overview
+## 2. Conceptual Framework: Dynamic Risk Transfer
 
-GBFR functions as an auxiliary layer that interfaces with existing lending protocols without modifying their core logic. It consists of four primary components:
+GBFR moves beyond static buffers into **Active Liquidity Management**. It separates a borrower's position into three zones:
+
+- **Safety Injection Zone (< 1.10 HF):** The system atomically moves capital from the Ghost Buffer to the Vault to restore health.
+- **Goal State (1.15 HF):** The target equilibrium for all rebalancing actions.
+- **Efficiency Reclamation Zone (> 1.20 HF):** The system pulls excess capital from the Vault back into the Ghost Buffer, resetting safety stages or allowing the borrower to "skim" gains.
 
 ---
+
+## 3. System Components
 
 ### 3.1 GhostBuffer (gBuffer)
-
-The **GhostBuffer** is the core primitive of GBFR. It represents a virtualized collateral commitment that is bound to a specific vault but not deposited into the underlying lending protocol until a trigger condition is met.
-
-Key properties:
-
-* Exists independently from the lending protocol
-* Fully collateralized upfront
-* Bound to a specific vault via cryptographic commitment
-* Activates atomically when predefined risk thresholds are crossed
-
-The GhostBuffer is “ghosted” because it has no effect on vault collateralization metrics until it is flashed in.
-
----
+A vault-specific "Safety Tank" funded by underwriters. It serves as the primary reservoir for injection events and tracking total protection consumed.
 
 ### 3.2 Underwriter Reserve Pool
+An aggregate pool where LPs stake ETH to earn premiums. The pool uses a **Pro-rata APR Model** to calculate premiums based on the duration of protection and capital reserved.
 
-The **Underwriter Reserve Pool** aggregates capital from contributors who allocate assets to fund GhostBuffers. These assets remain claimable, earning premiums in exchange for providing contingent liquidity.
+### 3.3 Guardian Sentinel Network
+Autonomous agents that monitor Health Factors. Sentinels are incentivized by the **Sentinel Bounty Model**:
+- **Gas Tank:** A portion of the protocol fee is prepaid into a contract-local "Gas Tank."
+- **Success Bounty:** Sentinels receive a fixed ETH bounty (e.g., 0.005 ETH) upon successful execution, covering gas and providing a profit margin.
 
-The pool:
-
-* Supplies collateral for multiple GhostBuffers
-* Tracks proportional ownership and yield
-* Reintegrates unused capital after buffer expiry
-
-Contributors are not exposed to discretionary decisions; capital usage is governed entirely by deterministic on-chain rules.
-
----
-
-### 3.3 Guardian Trigger Network
-
-**Guardians** are autonomous trigger agents responsible for monitoring vault health and executing buffer activation.
-
-Responsibilities include:
-
-* Monitoring Health Factor thresholds
-* Verifying trigger conditions
-* Executing atomic collateral transfers
-
-Guardians do not custody funds and do not make subjective decisions. Their role is limited to deterministic execution, and they are compensated for reliable triggering.
+### 3.4 Protection Contract
+The operational orchestrator (Smart Wallet) that manages the bidirectional flow between the Vault and the Ghost Buffer.
 
 ---
 
-### 3.4 Protection Contract (Smart Wallet)
+## 4. The Dual-Fee Pricing Model
 
-Each protected vault is controlled by a **Protection Contract**, a narrowly scoped smart wallet that can receive emergency collateral autonomously.
+GBFR pricing is designed for transparency and sustainability, separating infrastructure costs from capital yield.
 
-Key characteristics:
+| Fee Type | Payer | Role | Rate (Example) |
+| :--- | :--- | :--- | :--- |
+| **Protocol Fee** | Borrower | Infrastructure & Monitoring | 0.001 ETH / Day |
+| **Underwriter APR**| Borrower | Capital Reservation Yield | 15.0% APR |
+| **Setup Fee** | Borrower | One-time contract initialization| 0.010 ETH |
 
-* Vault ownership is delegated to the contract
-* Authority is limited to collateral injection and accounting
-* Cannot initiate borrowing, withdrawals, or parameter changes
-
-This design enables automated response without expanding the vault’s attack surface.
-
----
-
-## 4. Buffer Provisioning Models
-
-GBFR supports multiple provisioning mechanisms to accommodate different risk profiles and market conditions.
-
----
-
-### 4.1 Manual Underwriting (Borrower-Defined)
-
-In this model, the borrower defines buffer parameters and attracts capital directly.
-
-Features:
-
-* Borrower sets premium, duration, and trigger HF
-* Buffer activates only if fully funded
-* Unfunded buffers are canceled automatically
-
-This approach is suitable for bespoke vaults, long-tail assets, or non-standard risk profiles.
-
----
-
-### 4.2 Instant Liquidity (Pool-Defined)
-
-This model allows borrowers to acquire buffers immediately using pre-priced liquidity from the reserve pool.
-
-Features:
-
-* Pool parameters define pricing and trigger thresholds
-* Buffers activate instantly upon purchase
-* Premiums accrue to pool contributors
-
-This path prioritizes certainty and speed, making it suitable for fast-moving markets and standardized assets.
-
----
-
-### 4.3 Model Comparison
-
-| Feature           | Manual Underwriting | Instant Liquidity |
-| ----------------- | ------------------- | ----------------- |
-| Parameter Control | Borrower            | Pool              |
-| Activation Time   | Conditional         | Immediate         |
-| Customization     | High                | Standardized      |
-| Capital Certainty | Variable            | High              |
-| Best Use Case     | Bespoke risk        | Rapid deployment  |
+*Note: Protocol fees directly fund the "Gas Tank" to ensure automation is self-paying.*
 
 ---
 
 ## 5. End-to-End Operational Flow
 
-### 5.1 Vault Onboarding and Delegation
+### 5.1 Setup & Survival Math
+Borrowers don't guess their buffer size. The system calculates the exact `SurvivalBuffer` needed to survive *N* consecutive price drops between the 1.10 and 1.15 HF marks.
 
-1. **Open Loan:** Borrower opens a collateralized loan in a supported protocol.
-2. **Create Protection Contract:** A Protection Contract is deployed for the vault.
-3. **Delegate Vault Control:** Vault ownership is transferred to the Protection Contract.
-4. **Attach GhostBuffer:** A GhostBuffer instance is bound to the vault.
-
----
-
-### 5.2 Buffer Funding Modes
-
-**Instant Funding Mode**
-
-* Liquidity is sourced immediately from the Underwriter Reserve Pool.
-* Buffer activates upon premium payment.
-
-**Fill-or-Kill Funding Mode**
-
-* Borrower defines premium, minimum buffer size, and funding duration.
-* Contributors commit capital during the fill window.
-* If minimum buffer is reached, the buffer activates.
-* Otherwise, all funds and premiums are returned.
+### 5.2 The Bidirectional Rebalance
+- **Injection**: Price drops -> HF < 1.10 -> Sentinel triggers injection -> Vault HF restored to 1.15.
+- **Reclamation**: Price rises -> HF > 1.20 -> Sentinel triggers reclaim -> Buffer refilled to 100% capacity; safety stages reset.
 
 ---
 
-### 5.3 Collateral Deployment Logic
+## 6. Emergency Backstop: Auto-Refill Flash Swap
 
-GhostBuffer collateral may be deployed via two execution patterns:
+If a market decline is so severe that the **Ghost Buffer is exhausted**, GBFR triggers its fail-safe: the **Flash Swap Deleveraging**.
 
-1. **Immediate Injection:** Full buffer is transferred atomically when trigger HF is breached.
-2. **Iterative Injection:** Collateral is streamed in increments until target HF is reached or buffer is depleted.
+1. **Trigger**: HF < 1.10 AND Buffer Balance = 0.
+2. **Action**: The system atomically borrows DAI, repays a portion of the vault debt, withdraws freed collateral, and sells it to repay the flash loan.
+3. **Result**: The loan is reduced (deleveraged) to a safe 1.15 HF, and the excess collateral is returned to the Ghost Buffer to **refill the safety net**.
 
-The Protection Contract manages all accounting and state transitions.
-
----
-
-## 6. Economic Outcomes and Settlement Cases
-
-### 6.1 Case A: No Liquidation Event
-
-* Underwriters receive premiums proportional to time-weighted collateral contribution.
-* Underwriters withdraw full principal at expiry with no loss.
-* Borrower retains all vault collateral.
+This "Auto-Refill" logic ensures the position is never left without a buffer, even during black-swan events.
 
 ---
 
-### 6.2 Case B: No Liquidation, Buffer Critical to Solvency
+## 7. Conclusion
 
-At expiry:
-
-* Borrower must restore vault HF using their own capital.
-* If borrower fails, contributors may initiate expiry resolution funding to recover capital.
-
-Resolution Execution Paths:
-
-1. **Direct Capital Raise:** Underwriters or third-party creditors supply capital to stabilize or unwind the vault.
-
-2. **Flash Loan Resolution:** A flash loan can be used to temporarily supply capital, unwind the vault, and atomically recover collateral within a single transaction. This enables permissionless, capital-efficient resolution without requiring long-term capital commitment from resolvers.
-
-**Resolution Waterfall:**
-
-1. Creditors receive collateral plus penalty pro-rata.
-2. Underwriters receive principal plus penalty share pro-rata.
-3. Borrower receives remaining collateral net of penalties.
-
----
-
-### 6.3 Case C: Liquidation Event
-
-* Underwriters retain earned time-weighted premiums.
-* Unearned premium is refunded to the borrower.
-* Underwriters forfeit deployed GhostBuffer collateral.
-
----
-
-### 6.4 Accounting and Attribution
-
-The GhostBuffer and Protection Contract perform deterministic accounting for:
-
-* Time-weighted collateral contributions
-* Pro-rata premium distribution
-* Settlement waterfalls
-
----
-
-## 7. Design Scope and Assumptions
-
-GBFR reduces liquidation risk but does not eliminate it.
-
-Explicit exclusions:
-
-* Oracle failure or manipulation
-* Extreme price gaps exceeding buffer capacity
-* Governance-level attacks on underlying protocols
-
-GBFR operates within these defined bounds and assumptions.
-
----
-
-## 8. Conclusion
-
-GBFR introduces programmable on-chain contingent capital as a foundational primitive for DeFi risk management. By externalizing safety buffers and activating them only under stress, GBFR increases capital efficiency while strengthening systemic robustness. The protocol is designed as modular infrastructure that integrates with existing lending systems and evolves alongside decentralized financial markets.
+GBFR v0.5 elevates the protocol from a "collateral tool" to a **Complete Financial Safety Layer**. By combining **APR-based underwriting**, **Autonomous Sentinel Bounties**, and **Bidirectional Banding**, GBFR allows DeFi participants to operate at peak capital efficiency without the looming threat of destructive liquidation penalties.

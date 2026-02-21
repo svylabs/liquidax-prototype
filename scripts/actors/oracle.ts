@@ -60,6 +60,14 @@ export async function updatePrice(params: UpdatePriceArgs) {
     };
 }
 
+export async function fastForward(params: { seconds: string }) {
+    const { network } = require("hardhat");
+    const seconds = Number(params.seconds);
+    await network.provider.send("evm_increaseTime", [seconds]);
+    await network.provider.send("evm_mine");
+    log.info(`Fast-forwarded time by ${seconds} seconds`);
+}
+
 export const actions: Record<string, (args: string[]) => Promise<any>> = {
     "update-price": async (args: string[]) => {
         const params = parseArgs(args);
@@ -68,5 +76,9 @@ export const actions: Record<string, (args: string[]) => Promise<any>> = {
             drop: params.drop,
             increase: params.increase
         });
+    },
+    "forward": async (args: string[]) => {
+        const params = parseArgs(args);
+        return fastForward({ seconds: params.seconds });
     }
 };

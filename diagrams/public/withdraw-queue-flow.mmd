@@ -1,0 +1,18 @@
+flowchart TD
+    START((Start)) --> WithdrawRequested[Withdrawal Requested]
+    WithdrawRequested --> LiquidityCheck{Liquidity Check}
+    
+    LiquidityCheck -- "Req > Free" --> PartialTransfer[Partial Success]
+    LiquidityCheck -- "Req <= Free" --> FullTransfer[Full Success]
+    
+    PartialTransfer --> QueueChoice{Choice Required}
+    
+    QueueChoice -- "Join Queue" --> Enqueued[Enqueued]
+    QueueChoice -- "Retry" --> Retrying[Retry Mode]
+    
+    FullTransfer --> Settled[Simulation Complete]
+    Enqueued --> Settled
+    Retrying --> Settled
+    
+    classDef current fill:#10b981,stroke:#fff,stroke-width:4px;
+    classDef completed fill:rgba(16, 185, 129, 0.2),stroke:#10b981;

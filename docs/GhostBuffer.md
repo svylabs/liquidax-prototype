@@ -13,11 +13,8 @@
     - **Activation Period**: The borrower defines a `fillDuration`.
     - **Minimum Requirements**: The borrower defines a `minimumBuffer`.
     - **Outcome**: If the `minimumBuffer` is met within the `fillDuration`, the buffer is activated. Otherwise, underwriters can withdraw their funds.
-- **Incentivized Participation**: 
-    - The borrower pays a **premium** to underwriters.
-    - Premium is distributed **proportionally** based on each underwriter's collateral contribution.
-    - The borrower can **increase the premium** at any time to attract more underwriters.
-- **Self-Funding**: The borrower can also contribute to the buffer, ensuring partial protection even if external underwriters aren't fully found (though they typically won't claim premium from themselves).
+- **Bidirectional Rebalancing**: In the Band Model, the buffer acts as a "Safety Tank." It is consumed during market drops (Injections) and refilled during market rallies (Reclamations), ensuring the safety stages are reset dynamically.
+- **Sentinel Bounty Integration**: The buffer works in tandem with the `ProtectionContract` gas tank to ensure autonomous rebalancing without borrower intervention.
 
 ## Lifecycle
 

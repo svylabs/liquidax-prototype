@@ -1,0 +1,31 @@
+sequenceDiagram
+    title Underwriter LP Withdrawal — Partial (Liquidity Constrained)
+    autonumber
+
+    participant LP as Underwriter LP
+    participant Pool as Underwriter Reserve Pool
+    participant Acc as Accounting
+    participant Q as Withdrawal Queue
+
+    LP->>Pool: withdraw(assetAmount)
+    Pool->>Acc: maxWithdraw(LP)
+    Acc-->>Pool: max = pro-rata freeLiquidity
+
+    alt assetAmount <= max
+        Pool->>Acc: burnShares(LP, sharesFor(assetAmount))
+        Pool->>Acc: freeLiquidity -= assetAmount
+        Pool-->>LP: transfer(assetAmount)
+    else assetAmount > max
+        Pool->>Acc: burnShares(LP, sharesFor(max))
+        Pool->>Acc: freeLiquidity -= max
+        Pool-->>LP: transfer(max)
+
+        opt queue enabled
+            LP->>Pool: queueWithdraw(remainder)
+            Pool->>Q: enqueue(LP, remainder)
+        end
+
+        opt no queue
+            Note over LP,Pool: LP may retry later or sell LP shares on secondary market
+        end
+    end

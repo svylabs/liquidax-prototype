@@ -1,0 +1,14 @@
+sequenceDiagram
+    title Underwriter LP Deposit (Mint Pool Shares, Increase Free Liquidity)
+    autonumber
+
+    participant LP as Underwriter LP
+    participant Pool as Underwriter Reserve Pool
+    participant Acc as Accounting
+
+    LP->>Pool: deposit(asset, amount)
+    Pool->>Acc: previewDeposit(amount)
+    Acc-->>Pool: sharesToMint
+    Pool->>Pool: transferFrom(LP, Pool, amount)
+    Pool->>Acc: recordDeposit(LP, amount, sharesToMint)\nfreeLiquidity += amount
+    Pool-->>LP: mint LP shares (uToken)

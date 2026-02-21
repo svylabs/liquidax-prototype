@@ -42,13 +42,16 @@ Manager-only. Deploys ETH to a `GhostBuffer`.
 Returns collateral from a failed `GhostBuffer` to the pool.
 
 ### `buyProtection(uint256 amount, uint256 duration)`
-Borrower-facing. Calculates and collects a premium, then deploys and funds a new `GhostBuffer`.
+Borrower-facing. Calculates and collects a **Dual-Fee** premium (Protocol Fee + APR Premium), then deploys and funds a new `GhostBuffer`.
 
-### `setPricingParams(uint256 base, uint256 durationRate, uint256 collateralRate)`
+### `setPricingParams(uint256 base, uint256 durationRate, uint256 poolAPR, uint256 optimalUtilization, uint256 surgeAPR)`
 Manager-only. Updates the parameters used by the pricing function.
+- **Duration Rate**: Daily protocol fee (Wad).
+- **Pool APR**: Base yield for underwriters (Basis points).
+- **Surge APR**: Multiplier applied when utilization exceeds the optimal threshold.
 
 ### `getPrice(uint256 amount, uint256 duration)`
-Calculates the premium required for a specific protection request.
+Calculates the premium including utilization-based surge logic.
 
 ### `totalAssets()`
 Returns the sum of liquid ETH and tracked deployed funds.

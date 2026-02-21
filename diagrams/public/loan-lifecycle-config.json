@@ -1,0 +1,244 @@
+{
+    "id": "loanLifecycle",
+    "initial": "START",
+    "context": {
+        "borrower": {
+            "eth": 10,
+            "dai": 0
+        },
+        "underwriter": {
+            "eth": 10,
+            "dai": 0
+        },
+        "vault": {
+            "collateral": 0,
+            "debt": 0,
+            "hf": 0
+        },
+        "buffer": {
+            "collateral": 0,
+            "active": false
+        }
+    },
+    "states": {
+        "START": {
+            "meta": {
+                "label": "Initialize"
+            },
+            "description": "Ready to open a new loan position.",
+            "on": {
+                "NEXT": "LoanOpened"
+            }
+        },
+        "LoanOpened": {
+            "meta": {
+                "label": "Loan Opened"
+            },
+            "description": "Borrower deposits 2 ETH and borrows 1000 DAI.",
+            "entry": [
+                {
+                    "type": "loanOpened"
+                }
+            ],
+            "on": {
+                "NEXT": "ProtectionContractCreated"
+            }
+        },
+        "ProtectionContractCreated": {
+            "meta": {
+                "label": "Contract Created"
+            },
+            "description": "Liquidax Protection Contract is deployed for this specific vault.",
+            "on": {
+                "NEXT": "VaultDelegated"
+            }
+        },
+        "VaultDelegated": {
+            "meta": {
+                "label": "Vault Delegated"
+            },
+            "description": "Ownership of the Maker Vault is transferred to the protection contract.",
+            "on": {
+                "NEXT": "BufferConfigured"
+            }
+        },
+        "BufferConfigured": {
+            "meta": {
+                "label": "Buffer Configured"
+            },
+            "description": "Borrower pays 0.5 ETH premium and sets trigger HF to 1.2.",
+            "entry": [
+                {
+                    "type": "payPremium"
+                }
+            ],
+            "on": {
+                "NEXT": "FundingModeSelected"
+            }
+        },
+        "FundingModeSelected": {
+            "meta": {
+                "label": "Funding Mode"
+            },
+            "description": "Choose how the buffer should be funded.",
+            "on": {
+                "SELECT_INSTANT": {
+                    "target": "InstantSelected",
+                    "meta": {
+                        "label": "Instant (Pool)"
+                    }
+                },
+                "SELECT_FOK": {
+                    "target": "FillOrKillSelected",
+                    "meta": {
+                        "label": "Fill-or-Kill"
+                    }
+                }
+            }
+        },
+        "InstantSelected": {
+            "meta": {
+                "label": "Instant Funding"
+            },
+            "description": "Buffer is instantly filled from the Underwriter Pool.",
+            "entry": [
+                {
+                    "type": "fillBuffer"
+                }
+            ],
+            "on": {
+                "NEXT": "ActivationModeSelected"
+            }
+        },
+        "FillOrKillSelected": {
+            "meta": {
+                "label": "Fill-or-Kill"
+            },
+            "description": "Private underwriting window is opened.",
+            "on": {
+                "NEXT": "PendingFill"
+            }
+        },
+        "PendingFill": {
+            "meta": {
+                "label": "Pending Fill"
+            },
+            "description": "Underwriters deposit collateral into the buffer.",
+            "entry": [
+                {
+                    "type": "fillBuffer"
+                }
+            ],
+            "on": {
+                "NEXT": "ActivationModeSelected"
+            }
+        },
+        "ActivationModeSelected": {
+            "meta": {
+                "label": "Activation Mode"
+            },
+            "description": "Choose when to deploy the buffer.",
+            "on": {
+                "SELECT_IMMEDIATE": {
+                    "target": "ActiveDeployed",
+                    "meta": {
+                        "label": "Immediate Deploy"
+                    }
+                },
+                "SELECT_STANDBY": {
+                    "target": "ActiveStandby",
+                    "meta": {
+                        "label": "Standby (Trigger)"
+                    }
+                }
+            }
+        },
+        "ActiveDeployed": {
+            "meta": {
+                "label": "Active Deployed"
+            },
+            "description": "Buffer is already injected into the vault for maximum safety.",
+            "entry": [
+                {
+                    "type": "injectBuffer"
+                }
+            ],
+            "on": {
+                "NEXT": "Monitoring"
+            }
+        },
+        "ActiveStandby": {
+            "meta": {
+                "label": "Active Standby"
+            },
+            "description": "Buffer is ready and waiting for HF to drop.",
+            "on": {
+                "NEXT": "Monitoring"
+            }
+        },
+        "Monitoring": {
+            "meta": {
+                "label": "Monitoring"
+            },
+            "description": "Market is moving. What happens next?",
+            "on": {
+                "TRIGGER_PRICE_DROP": {
+                    "target": "Triggered",
+                    "meta": {
+                        "label": "Price Drops (Trigger)"
+                    }
+                },
+                "TRIGGER_EXPIRY": {
+                    "target": "Expired",
+                    "meta": {
+                        "label": "Loan Expires"
+                    }
+                }
+            }
+        },
+        "Triggered": {
+            "meta": {
+                "label": "Triggered!"
+            },
+            "description": "HF fell below 1.2! Injecting buffer...",
+            "entry": [
+                {
+                    "type": "injectBufferTrigger"
+                }
+            ],
+            "on": {
+                "NEXT": "Monitoring"
+            }
+        },
+        "Expired": {
+            "meta": {
+                "label": "Loan Expired"
+            },
+            "description": "Loan reaches its protection end date.",
+            "on": {
+                "NEXT": "SettleNoLiquidation"
+            }
+        },
+        "SettleNoLiquidation": {
+            "meta": {
+                "label": "Settlement"
+            },
+            "description": "Vault is healthy. Underwriters take premium, Borrower gets collateral.",
+            "entry": [
+                {
+                    "type": "settleNoLiquidation"
+                }
+            ],
+            "on": {
+                "NEXT": "Terminal"
+            }
+        },
+        "Terminal": {
+            "meta": {
+                "label": "Complete"
+            },
+            "description": "Simulation finished successfully.",
+            "type": "final"
+        }
+    }
+}

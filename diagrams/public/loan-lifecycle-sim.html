@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GBFR | Loan Lifecycle Simulation</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;700&display=swap"
+        rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/svg-pan-zoom@3.6.1/dist/svg-pan-zoom.min.js"></script>
+    <script src="simulation-engine.js"></script>
+    <style>
+        :root {
+            --bg-color: #030712;
+            --text-primary: #f9fafb;
+            --text-secondary: #9ca3af;
+            --accent: #6366f1;
+            --accent-glow: rgba(99, 102, 241, 0.3);
+            --card-bg: rgba(31, 41, 55, 0.5);
+            --card-border: rgba(255, 255, 255, 0.1);
+            --glass-blur: blur(12px);
+            --success: #10b981;
+            --warning: #f59e0b;
+            --error: #ef4444;
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-primary);
+            margin: 0;
+            display: flex;
+            height: 100vh;
+            overflow: hidden;
+            background-image: radial-gradient(circle at 50% -20%, var(--accent-glow), transparent 40%);
+        }
+
+        .sidebar {
+            width: 380px;
+            background: rgba(17, 24, 39, 0.8);
+            border-right: 1px solid var(--card-border);
+            backdrop-filter: var(--glass-blur);
+            display: flex;
+            flex-direction: column;
+            padding: 24px;
+            z-index: 10;
+        }
+
+        .main-view {
+            flex-grow: 1;
+            display: flex;
+            flex-direction: column;
+            position: relative;
+        }
+
+        header {
+            margin-bottom: 32px;
+        }
+
+        h1 {
+            font-family: 'Outfit', sans-serif;
+            font-size: 1.5rem;
+            margin-bottom: 4px;
+            background: linear-gradient(135deg, #fff 0%, #a5b4fc 100%);
+            -webkit-background-clip: text;
+            background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        .status-badge {
+            display: inline-block;
+            padding: 4px 12px;
+            border-radius: 99px;
+            font-size: 0.75rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            background: var(--accent-glow);
+            color: var(--accent);
+            border: 1px solid var(--accent);
+            margin-bottom: 16px;
+        }
+
+        .stats-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 12px;
+            margin-bottom: 32px;
+        }
+
+        .stat-card {
+            background: var(--card-bg);
+            border: 1px solid var(--card-border);
+            padding: 16px;
+            border-radius: 16px;
+        }
+
+        .stat-label {
+            font-size: 0.7rem;
+            color: var(--text-secondary);
+            text-transform: uppercase;
+            margin-bottom: 4px;
+        }
+
+        .stat-value {
+            font-size: 1.1rem;
+            font-weight: 700;
+            font-family: 'Outfit', sans-serif;
+        }
+
+        .stat-value.hf-safe {
+            color: var(--success);
+        }
+
+        .stat-value.hf-warning {
+            color: var(--warning);
+        }
+
+        .stat-value.hf-danger {
+            color: var(--error);
+        }
+
+        .controls {
+            margin-top: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        button {
+            padding: 14px;
+            border-radius: 12px;
+            border: none;
+            cursor: pointer;
+            font-weight: 600;
+            font-family: inherit;
+            transition: all 0.2s;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+        }
+
+        .btn-primary {
+            background: var(--accent);
+            color: white;
+            box-shadow: 0 4px 15px -3px var(--accent-glow);
+        }
+
+        .btn-primary:hover {
+            transform: translateY(-2px);
+            filter: brightness(1.1);
+        }
+
+        .btn-option {
+            background: var(--card-bg);
+            border: 1px solid var(--card-border);
+            color: var(--text-primary);
+        }
+
+        .btn-option:hover {
+            border-color: var(--accent);
+            background: rgba(99, 102, 241, 0.1);
+        }
+
+        #mermaid-container {
+            flex-grow: 1;
+            padding: 20px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            overflow: hidden;
+            background: rgba(0, 0, 0, 0.2);
+            border-radius: 24px;
+            margin: 20px;
+            border: 1px solid var(--card-border);
+            cursor: grab;
+        }
+
+        #mermaid-container:active {
+            cursor: grabbing;
+        }
+
+        .mermaid {
+            width: 100%;
+            height: 100%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .mermaid svg {
+            width: 100% !important;
+            height: 100% !important;
+            max-width: none !important;
+        }
+
+        /* Node Highlighting */
+        .node.current-node rect,
+        .node.current-node circle,
+        .node.current-node polygon {
+            fill: var(--accent) !important;
+            stroke: #fff !important;
+            stroke-width: 3px !important;
+        }
+
+        .node.completed-node rect,
+        .node.completed-node circle,
+        .node.completed-node polygon {
+            fill: rgba(99, 102, 241, 0.2) !important;
+            stroke: var(--accent) !important;
+            opacity: 0.8;
+        }
+
+        .config-panel {
+            background: var(--card-bg);
+            border: 1px solid var(--card-border);
+            padding: 16px;
+            border-radius: 16px;
+            margin-bottom: 24px;
+        }
+
+        .config-input {
+            background: rgba(0, 0, 0, 0.2);
+            border: 1px solid var(--card-border);
+            color: white;
+            padding: 8px;
+            border-radius: 8px;
+            width: 100%;
+            margin-bottom: 12px;
+            font-size: 0.8rem;
+        }
+
+        .history-panel {
+            background: rgba(0, 0, 0, 0.3);
+            border-radius: 16px;
+            padding: 16px;
+            margin-bottom: 24px;
+            max-height: 200px;
+            overflow-y: auto;
+            border: 1px solid var(--card-border);
+        }
+
+        .history-item {
+            font-size: 0.8rem;
+            padding: 8px 0;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+            color: var(--text-secondary);
+        }
+
+        .history-item:last-child {
+            border-bottom: none;
+            color: var(--text-primary);
+            font-weight: 500;
+        }
+
+        .node-desc {
+            font-size: 0.9rem;
+            color: var(--text-secondary);
+            margin-bottom: 24px;
+            line-height: 1.5;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="sidebar">
+        <div class="status-badge" id="state-badge">Simulation Initializing</div>
+        <header>
+            <h1 id="sim-title">Loan Lifecycle</h1>
+            <p style="font-size: 0.8rem; color: var(--text-secondary);" id="sim-subtitle">Interactive GBFR Protocol Flow
+            </p>
+        </header>
+
+        <div class="config-panel" id="config-panel">
+            <h4 style="font-size: 0.8rem; margin-bottom: 12px;">Initial Conditions</h4>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+                <div>
+                    <label class="stat-label">Borrower ETH</label>
+                    <input type="number" id="cfg-borrower-eth" class="config-input" value="10">
+                </div>
+                <div>
+                    <label class="stat-label">Initial Price</label>
+                    <input type="number" id="cfg-eth-price" class="config-input" value="3000">
+                </div>
+            </div>
+            <button class="btn-option" style="width: 100%; padding: 8px;" onclick="applyConfig()">Apply & Reset</button>
+        </div>
+
+        <div id="node-description" class="node-desc">
+            This simulation follows the lifecycle of a loan from opening a vault to settlement.
+        </div>
+
+        <div class="stats-grid">
+            <div class="stat-card">
+                <div class="stat-label">Vault Collateral</div>
+                <div class="stat-value" id="vault-collateral">0 ETH</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">Health Factor</div>
+                <div class="stat-value" id="vault-hf">--</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">Borrower ETH</div>
+                <div class="stat-value" id="borrower-eth">10 ETH</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">Buffer Capital</div>
+                <div class="stat-value" id="buffer-collateral">0 ETH</div>
+            </div>
+        </div>
+
+        <div class="history-panel" id="history-log">
+            <div class="history-item">System ready. Click Start.</div>
+        </div>
+
+        <div class="controls" id="btn-controls">
+            <button class="btn-primary" onclick="handleNext()">Start Simulation</button>
+        </div>
+    </div>
+
+    <div class="main-view">
+        <div id="visualizer-placeholder"
+            style="flex-grow: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; background: rgba(0,0,0,0.2); border-radius: 24px; margin: 20px; border: 1px solid var(--card-border); text-align: center; padding: 40px;">
+            <div style="font-size: 4rem; margin-bottom: 20px;">👁️</div>
+            <h2 style="font-family: 'Outfit', sans-serif; margin-bottom: 12px;">XState Visualizer Active</h2>
+            <p style="color: var(--text-secondary); max-width: 500px; line-height: 1.6;">
+                The protocol logic is now powered by <strong>XState v5</strong>.
+                A separate window should have opened with the <strong>Stately Inspector</strong>.
+            </p>
+            <p style="color: var(--text-secondary); margin-top: 12px; font-size: 0.85rem;">
+                Use the controls in the sidebar to drive the simulation, or interact directly via the Inspector.
+            </p>
+            <div
+                style="margin-top: 32px; padding: 16px; background: rgba(99, 102, 241, 0.1); border: 1px dashed var(--accent); border-radius: 12px; font-family: monospace; font-size: 0.8rem; color: var(--accent);">
+                window._simActor.send({ type: 'NEXT' })
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { SimulationEngine } from './simulation-engine.js';
+
+        let engine;
+        let originalConfig;
+
+        const actionRegistry = {
+            loanOpened: (d) => {
+                d.borrower.eth -= 2;
+                d.vault.collateral = 2;
+                d.vault.debt = 1000;
+                d.vault.hf = 1.33;
+            },
+            payPremium: (d) => {
+                d.borrower.eth -= 0.5;
+            },
+            fillBuffer: (d) => {
+                d.buffer.collateral = 2;
+            },
+            injectBuffer: (d) => {
+                d.vault.collateral += d.buffer.collateral;
+                d.buffer.collateral = 0;
+                d.vault.hf = 2.66;
+            },
+            injectBufferTrigger: (d) => {
+                d.vault.collateral += d.buffer.collateral;
+                d.buffer.collateral = 0;
+                d.vault.hf = 1.8;
+            },
+            settleNoLiquidation: (d) => {
+                d.underwriter.eth += 0.5;
+                d.borrower.eth += d.vault.collateral;
+                d.vault.collateral = 0;
+            }
+        };
+
+        async function init() {
+            const resp = await fetch('loan-lifecycle-config.json');
+            originalConfig = await resp.json();
+
+            engine = new SimulationEngine(originalConfig, actionRegistry);
+            updateUI();
+        }
+
+        window.applyConfig = function () {
+            const bEth = parseFloat(document.getElementById('cfg-borrower-eth').value);
+            originalConfig.context.borrower.eth = bEth;
+            engine.reset();
+            updateUI();
+        }
+
+        function updateUI() {
+            const state = engine.getState();
+            const node = state.node;
+            const data = state.data;
+
+            document.getElementById('state-badge').textContent = node.label;
+            document.getElementById('node-description').textContent = node.description;
+
+            document.getElementById('vault-collateral').textContent = `${data.vault.collateral.toFixed(2)} ETH`;
+            document.getElementById('vault-hf').textContent = data.vault.hf > 0 ? data.vault.hf.toFixed(2) : '--';
+            document.getElementById('borrower-eth').textContent = `${data.borrower.eth.toFixed(2)} ETH`;
+            document.getElementById('buffer-collateral').textContent = `${data.buffer.collateral.toFixed(2)} ETH`;
+
+            // HF Color
+            const hfEl = document.getElementById('vault-hf');
+            hfEl.className = 'stat-value';
+            if (data.vault.hf >= 1.5) hfEl.classList.add('hf-safe');
+            else if (data.vault.hf >= 1.2) hfEl.classList.add('hf-warning');
+            else if (data.vault.hf > 0) hfEl.classList.add('hf-danger');
+
+            // History
+            const historyLog = document.getElementById('history-log');
+            historyLog.innerHTML = state.history.map(h => `<div class="history-item">${h.label}</div>`).join('');
+            historyLog.scrollTop = historyLog.scrollHeight;
+
+            // Controls
+            const btnControls = document.getElementById('btn-controls');
+            btnControls.innerHTML = '';
+
+            if (node.options && node.options.length > 1) {
+                node.options.forEach((opt, idx) => {
+                    const btn = document.createElement('button');
+                    btn.className = 'btn-option';
+                    btn.textContent = opt.label;
+                    btn.onclick = () => handleNext(idx);
+                    btnControls.appendChild(btn);
+                });
+            } else if (node.next || (node.options && node.options.length === 1)) {
+                const btn = document.createElement('button');
+                btn.className = 'btn-primary';
+                btn.textContent = 'Next Step';
+                btn.onclick = () => handleNext(0);
+                btnControls.appendChild(btn);
+            } else {
+                const btn = document.createElement('button');
+                btn.className = 'btn-option';
+                btn.textContent = 'Reset Simulation';
+                btn.onclick = () => { engine.reset(); updateUI(); };
+                btnControls.appendChild(btn);
+            }
+        }
+
+        window.handleNext = function (idx) {
+            engine.next(idx);
+            updateUI();
+        }
+
+        init();
+    </script>
+</body>
+
+</html>

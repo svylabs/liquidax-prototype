@@ -1,0 +1,114 @@
+{
+    "id": "withdrawQueue",
+    "initial": "START",
+    "context": {
+        "pool": {
+            "locked": 80,
+            "free": 20,
+            "total": 100
+        },
+        "lp": {
+            "eth": 5,
+            "shares": 50
+        },
+        "queue": []
+    },
+    "states": {
+        "START": {
+            "meta": {
+                "label": "Initialize"
+            },
+            "description": "LP wants to withdraw 50 ETH. Reserve Pool checked.",
+            "on": {
+                "NEXT": "WithdrawRequested"
+            }
+        },
+        "WithdrawRequested": {
+            "meta": {
+                "label": "Withdrawal Requested"
+            },
+            "description": "Checking pool liquidity... Requesting 50 ETH.",
+            "on": {
+                "NEXT": "LiquidityCheck"
+            }
+        },
+        "LiquidityCheck": {
+            "meta": {
+                "label": "Liquidity Check"
+            },
+            "description": "Pool has 20 ETH free. Partial withdrawal required.",
+            "on": {
+                "NEXT": "PartialTransfer"
+            }
+        },
+        "PartialTransfer": {
+            "meta": {
+                "label": "Partial Success"
+            },
+            "description": "20 ETH transferred (max free). 30 ETH remains pending.",
+            "entry": [
+                {
+                    "type": "partialWithdraw"
+                }
+            ],
+            "on": {
+                "NEXT": "QueueChoice"
+            }
+        },
+        "QueueChoice": {
+            "meta": {
+                "label": "Choice Required"
+            },
+            "description": "Will the LP join the withdrawal queue for the remainder?",
+            "on": {
+                "SELECT_QUEUE": {
+                    "target": "Enqueued",
+                    "meta": {
+                        "label": "Join Queue"
+                    }
+                },
+                "SELECT_RETRY": {
+                    "target": "Retrying",
+                    "meta": {
+                        "label": "Retry Later"
+                    }
+                }
+            }
+        },
+        "Enqueued": {
+            "meta": {
+                "label": "Enqueued"
+            },
+            "description": "LP joins the queue for 30 ETH. Will be filled as protections expire.",
+            "entry": [
+                {
+                    "type": "joinQueue"
+                }
+            ],
+            "on": {
+                "NEXT": "Settled"
+            }
+        },
+        "Retrying": {
+            "meta": {
+                "label": "Retry Mode"
+            },
+            "description": "LP decides to wait and retry full withdrawal later.",
+            "entry": [
+                {
+                    "type": "retryLater"
+                }
+            ],
+            "on": {
+                "NEXT": "Settled"
+            }
+        },
+        "Settled": {
+            "meta": {
+                "label": "Complete"
+            },
+            "description": "Withdrawal process finalized for this session.",
+            "type": "final"
+        }
+    }
+}

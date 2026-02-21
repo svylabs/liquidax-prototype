@@ -1,0 +1,116 @@
+{
+    "id": "simple-vault",
+    "name": "Simple Vault Lifecycle",
+    "initialState": "idle",
+    "context": {
+        "vault": {
+            "collateral": 0,
+            "debt": 0,
+            "health": 0
+        },
+        "wallet": {
+            "eth": 100,
+            "dai": 0
+        }
+    },
+    "states": {
+        "idle": {
+            "label": "Ready to Start",
+            "description": "You have a wallet with 100 ETH. Open a vault to begin.",
+            "on": {
+                "OPEN_VAULT": {
+                    "to": "active",
+                    "label": "Open Vault",
+                    "inputs": [
+                        {
+                            "name": "deposit",
+                            "label": "Initial Deposit (ETH)",
+                            "type": "number",
+                            "default": 10
+                        },
+                        {
+                            "name": "borrow",
+                            "label": "Initial Debt (DAI)",
+                            "type": "number",
+                            "default": 5000
+                        }
+                    ],
+                    "action": "context.wallet.eth -= input.deposit; context.vault.collateral = input.deposit; context.vault.debt = input.borrow; context.wallet.dai += input.borrow; context.vault.health = (input.deposit * 2000) / input.borrow;"
+                }
+            }
+        },
+        "active": {
+            "label": "Vault Active",
+            "description": "Your vault is open and generating yield/risk.",
+            "on": {
+                "ADD_COLLATERAL": {
+                    "to": "active",
+                    "label": "Add Collateral",
+                    "inputs": [
+                        {
+                            "name": "amount",
+                            "label": "Amount (ETH)",
+                            "type": "number",
+                            "default": 5
+                        }
+                    ],
+                    "action": "context.wallet.eth -= input.amount; context.vault.collateral += input.amount; context.vault.health = (context.vault.collateral * 2000) / context.vault.debt;"
+                },
+                "PRICE_DROP": {
+                    "to": "at_risk",
+                    "label": "Market Price Drops 50%",
+                    "action": "context.vault.health = (context.vault.collateral * 1000) / context.vault.debt;"
+                },
+                "CLOSE_VAULT": {
+                    "to": "settled",
+                    "label": "Repay & Close",
+                    "action": "context.wallet.dai -= context.vault.debt; context.wallet.eth += context.vault.collateral; context.vault.collateral = 0; context.vault.debt = 0; context.vault.health = 0;"
+                }
+            }
+        },
+        "at_risk": {
+            "label": "Undercollateralized!",
+            "description": "The health factor has dropped below the threshold.",
+            "on": {
+                "SAVE_VAULT": {
+                    "to": "active",
+                    "label": "Add Emergency ETH",
+                    "inputs": [
+                        {
+                            "name": "amount",
+                            "label": "Amount (ETH)",
+                            "type": "number",
+                            "default": 10
+                        }
+                    ],
+                    "action": "context.wallet.eth -= input.amount; context.vault.collateral += input.amount; context.vault.health = (context.vault.collateral * 1000) / context.vault.debt;"
+                },
+                "LIQUIDATE": {
+                    "to": "liquidated",
+                    "label": "Force Liquidation",
+                    "action": "context.vault.collateral = 0; context.vault.debt = 0; context.vault.health = 0;"
+                }
+            }
+        },
+        "liquidated": {
+            "label": "Liquidated",
+            "description": "The assets were seized to cover the debt.",
+            "on": {
+                "RESET": {
+                    "to": "idle",
+                    "label": "Try Again"
+                }
+            }
+        },
+        "settled": {
+            "label": "Vault Closed",
+            "description": "Debt repaid, collateral returned.",
+            "on": {
+                "RESET": {
+                    "to": "idle",
+                    "label": "Start Over"
+                }
+            }
+        }
+    }
+}

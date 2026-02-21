@@ -1,5 +1,5 @@
-import { IVAT_ABI, ISPOTTER_ABI, ICDP_MANAGER_ABI } from "../../test/abis";
-import { MCD_VAT, MCD_SPOTTER, CDP_MANAGER, ILK_ETH_A } from "../../test/addresses";
+import { IVAT_ABI, ISPOTTER_ABI, ICDP_MANAGER_ABI, IERC20_ABI } from "../../test/abis";
+import { MCD_VAT, MCD_SPOTTER, CDP_MANAGER, ILK_ETH_A, DAI } from "../../test/addresses";
 import { getWallet, log, loadScenario, getActor } from "./actor-utils";
 
 interface IntrospectArgs {
@@ -41,42 +41,56 @@ export async function introspectLoan(params: IntrospectArgs) {
 
     // Calculate Values
     const ethCollateral = ethers.formatEther(ink);
-    const daiDebt = (Number(art) * Number(rate)) / 1e45; // ray
+    const daiDebtRAD = BigInt(art) * BigInt(rate);
+    const daiDebt = Number(ethers.formatUnits(daiDebtRAD, 45));
 
-    // Price and CR
-    const priceRaw = (BigInt(spot) * BigInt(mat)) / BigInt(par);
-    const priceFormatted = Number(ethers.formatUnits(priceRaw, 27));
-    const collateralValue = Number(ethCollateral) * priceFormatted;
-    const cr = daiDebt > 0 ? (collateralValue / daiDebt) * 100 : Infinity;
+    // Price and HF
+    const priceRay = (BigInt(spot) * BigInt(mat)) / BigInt(par);
+    const priceFormatted = Number(ethers.formatUnits(priceRay, 27));
+
+    const totalCollateralValueRAD = BigInt(ink) * BigInt(priceRay);
+    const totalDebtValueRAD = BigInt(art) * BigInt(rate);
+
+    let hf = 0n;
+    if (totalDebtValueRAD > 0n) {
+        // HF = (totalCollateralValueRAD * 1e18) / (totalDebtValueRAD * mat / 1e27)
+        hf = (BigInt(totalCollateralValueRAD) * BigInt(10) ** BigInt(18)) / (BigInt(totalDebtValueRAD) * BigInt(mat) / BigInt(10) ** BigInt(27));
+    }
+    const hfFormatted = Number(ethers.formatEther(hf));
 
     const liquidationPrice = (daiDebt * Number(ethers.formatUnits(mat, 27))) / Number(ethCollateral);
 
     // Ghost Buffer Balance
     let bufferBalance = "0.00";
+    let assetSymbol = "DAI";
     if (borrower.state.protectionAddr) {
-        const balance = await ethers.provider.getBalance(borrower.state.protectionAddr);
-        bufferBalance = ethers.formatEther(balance);
-    }
+        const protection = await ethers.getContractAt([
+            "function asset() view returns (address)",
+            "function totalBuffer() view returns (uint256)",
+            "function totalUsed() view returns (uint256)"
+        ], borrower.state.protectionAddr);
 
-    // Safety Margin Insight: Minimum Safe Buffer
-    // To restore to target CR (e.g. 200%) if price hits Liquidation Price
-    const targetCR = 2.0; // 200%
-    const requiredCollateralAtLiq = (daiDebt * targetCR) / liquidationPrice;
-    const minSafeBuffer = Math.max(0, requiredCollateralAtLiq - Number(ethCollateral));
+        const assetAddr = await protection.asset();
+        const asset = await ethers.getContractAt(IERC20_ABI, assetAddr, wallet);
+        const bal = await asset.balanceOf(borrower.state.protectionAddr);
+        bufferBalance = ethers.formatEther(bal);
+
+        if (assetAddr.toLowerCase() === DAI.toLowerCase()) assetSymbol = "DAI";
+        else assetSymbol = "ASSET";
+    }
 
     log.info(`--- Loan Introspect: ${borrowerName} (CDP: ${cdpId}) ---`);
     log.info(`Status: ${borrower.state.isProtected ? "🛡️ PROTECTED" : "⚠️ UNPROTECTED"}`);
     if (borrower.state.protectionAddr) {
         log.info(`Peglock: ${borrower.state.protectionAddr}`);
-        log.info(`Buffer: ${Number(bufferBalance).toFixed(4)} ETH`);
+        log.info(`Buffer: ${Number(bufferBalance).toFixed(2)} ${assetSymbol}`);
     }
     log.info(`Collateral: ${Number(ethCollateral).toFixed(4)} ETH`);
     log.info(`Debt (approx): ${daiDebt.toFixed(2)} DAI`);
     log.info(`--------------------------------`);
     log.info(`Price (ETH/DAI): $${priceFormatted.toFixed(2)}`);
-    log.info(`CR: ${cr === Infinity ? "∞" : cr.toFixed(2) + "%"}`);
+    log.info(`Health Factor: ${hfFormatted.toFixed(4)}`);
     log.info(`Liquidation Price: ~$${liquidationPrice.toFixed(2)}`);
-    log.info(`Safety: Min Safe Buffer = ${minSafeBuffer.toFixed(4)} ETH`);
 
     return {
         borrower: borrowerName,
@@ -84,7 +98,7 @@ export async function introspectLoan(params: IntrospectArgs) {
         isProtected: borrower.state.isProtected,
         ethCollateral,
         daiDebt,
-        cr,
+        hf: hfFormatted,
         price: priceFormatted,
         liquidationPrice
     };

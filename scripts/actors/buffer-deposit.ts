@@ -1,4 +1,5 @@
 import { getWallet, log, loadScenario, getActor } from "./actor-utils";
+import { IERC20_ABI } from "../../test/abis";
 
 interface BufferDepositArgs {
     actor?: string;    // The signer (Subject)
@@ -37,17 +38,24 @@ export async function depositIntoBuffer(params: BufferDepositArgs) {
         signer = await getWallet(borrower.privateKey);
     }
 
-    log.info(`${signerName || borrowerName} depositing ${amount} ETH to Ghost Buffer for ${borrowerName} (Peglock: ${protectionAddr})...`);
+    log.info(`${signerName || borrowerName} depositing ${amount} units of asset to Ghost Buffer for ${borrowerName} (Peglock: ${protectionAddr})...`);
 
     const protection = await ethers.getContractAt([
-        "function deposit(address token, uint256 amount) external payable"
+        "function deposit(uint256 amount) external",
+        "function asset() view returns (address)"
     ], protectionAddr, signer);
 
+    const assetAddr = await (protection as any).asset();
+    const asset = await ethers.getContractAt(IERC20_ABI, assetAddr, signer);
     const depositAmount = ethers.parseEther(amount);
-    const tx = await protection.deposit(ethers.ZeroAddress, depositAmount, { value: depositAmount });
+
+    log.info(`Approving ${amount} units of asset...`);
+    await (await asset.approve(protectionAddr, depositAmount)).wait();
+
+    const tx = await (protection as any).deposit(depositAmount);
     await tx.wait();
 
-    log.success(`Successfully deposited ${amount} ETH to Ghost Buffer for ${borrowerName}`);
+    log.success(`Successfully deposited ${amount} units of asset to Ghost Buffer for ${borrowerName}`);
 
     return {
         signer: signerName || borrowerName,
