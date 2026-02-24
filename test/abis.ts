@@ -4,6 +4,8 @@ export const IERC20_ABI = [
   "function approve(address,uint256) returns (bool)",
   "function transfer(address,uint256) returns (bool)",
   "function decimals() view returns (uint8)",
+  "function symbol() view returns (string)",
+  "function name() view returns (string)",
 ];
 
 export const IWETH_ABI = [

@@ -97,13 +97,14 @@ contract InstantUnderwriterPool is ReentrancyGuard {
     }
 
     // --- Instant Liquidity Offer ---
-    function requestLiquidity(uint256 collateral, uint256 duration, address buffer) external nonReentrant payable {
+    function requestLiquidity(uint256 collateral, uint256 duration, address buffer) external nonReentrant {
         require(collateral > 0 && duration > 0, "Invalid params");
         require(buffer != address(0), "Invalid buffer");
-        uint256 price = getPrice(collateral, duration);
+        uint256 premium = getPrice(collateral, duration);
         
-        // Premium is still in ETH for this prototype
-        require(msg.value >= price, "Insufficient payment");
+        // Premium is paid in Asset (e.g. DAI/WETH)
+        asset.transferFrom(msg.sender, address(this), premium);
+        
         require(asset.balanceOf(address(this)) >= collateral, "Insufficient pool liquidity");
         
         // Deploy collateral to GhostBuffer
@@ -112,16 +113,17 @@ contract InstantUnderwriterPool is ReentrancyGuard {
         
         asset.approve(buffer, collateral);
         GhostBuffer(payable(buffer)).deposit(collateral);
+
+        // If strategy is OneShot, execute protection immediately
+        if (GhostBuffer(payable(buffer)).strategy() == GhostBuffer.Strategy.OneShot) {
+            // In Maker context, this calls MakerProtectionContract.protect()
+            (bool success, ) = buffer.call(abi.encodeWithSignature("protect()"));
+            // We ignore success/failure for now as it's a best-effort immediate action
+        }
         
         // Distribute premium to stakers
-        distributePremium(price);
-        emit InstantLiquidity(msg.sender, buffer, collateral, duration, price);
-        
-        // Refund excess payment
-        if (msg.value > price) {
-            (bool success, ) = payable(msg.sender).call{value: msg.value - price}("");
-            require(success, "Refund failed");
-        }
+        distributePremium(premium);
+        emit InstantLiquidity(msg.sender, buffer, collateral, duration, premium);
     }
 
     /**
@@ -130,20 +132,40 @@ contract InstantUnderwriterPool is ReentrancyGuard {
      */
     function calculateSurvivalBuffer(
         uint256 _debt, 
-        uint256, // _price (ignored for fixed-drop debt repayment)
-        uint256, // _ltvThreshold (ignored)
-        uint256 _drops
+        uint256 _price, // Ray (27 decimals)
+        uint256 _ltvThreshold, // Basis points (e.g. 8000)
+        uint256 _drops,
+        bool _isInjection
     ) public pure returns (uint256 totalNeeded) {
         uint256 remainingDebt = _debt;
-        // Each drop requires repaying ~4.35% of remaining debt to restore HF from 1.10 to 1.15
+        uint256 currentPrice = _price;
+        
         for (uint256 i = 0; i < _drops; i++) {
-            uint256 injection = (remainingDebt * 5) / 115;
-            totalNeeded += injection;
-            remainingDebt -= injection;
+            if (_isInjection) {
+                // Injection = (0.05 * Debt) / (Price * LTV_Threshold)
+                // Debt is Wad(18), Price is Ray(27), LTV is Basis Points(10000 = 1.0)
+                // Result should be Wad(18).
+                // Formula: (Debt * 0.05) / (Price * LTV / 1e27)
+                // (Debt * 500 * 1e27) / (currentPrice * _ltvThreshold)
+                if (currentPrice == 0 || _ltvThreshold == 0) return 0;
+                uint256 injection = (_debt * 500 * 1e27) / (currentPrice * _ltvThreshold);
+                totalNeeded += injection;
+            } else {
+                // Each drop requires repaying ~4.35% of remaining debt to restore HF from 1.10 to 1.15
+                uint256 injection = (remainingDebt * 5) / 115;
+                totalNeeded += injection;
+                remainingDebt -= injection;
+            }
+            // Price drops by 10% each drop for next calculation if needed
+            currentPrice = (currentPrice * 90) / 100;
         }
     }
 
     // --- Pricing Function ---
+    /**
+     * @dev Returns the Underwriter Premium in Asset (e.g. DAI).
+     * Protocol Fees (ETH) are handled at setup time via gbufr-setup.
+     */
     function getPrice(uint256 amount, uint256 duration) public view returns (uint256) {
         PricingParams memory p = pricingParams;
 
@@ -156,27 +178,10 @@ contract InstantUnderwriterPool is ReentrancyGuard {
             effectiveAPR = (effectiveAPR * p.surgeAPR) / 10000;
         }
 
-        // 2. Pro-rata Premium
-        // Protocol Fee = Duration * dailyRate (we'll keep it as secondRate for precision)
-        uint256 protocolFee = (p.durationRate * duration);
-
-        // Underwriter Premium = (Amount * APR * Duration) / (365 days * 10000)
+        // 2. Underwriter Premium = (Amount * APR * Duration) / (365 days * 10000)
         uint256 underwriterPremium = (amount * effectiveAPR * duration) / (365 days * 10000);
         
-        uint256 totalDAI = protocolFee + underwriterPremium;
-        
-        // Convert DAI to ETH using Spotter price
-        // Price = (spot * mat) / par (in Ray)
-        (, , uint256 spot, , ) = vat.ilks(ILK);
-        (, uint256 mat) = spotter.ilks(ILK);
-        uint256 par = spotter.par();
-        uint256 priceRay = (spot * mat) / par; // USD per ETH
-        
-        // Premium (ETH) = Premium (DAI) / Price (USD/ETH)
-        // premiumWei = (totalDAI * 1e27) / priceRay
-        uint256 premiumETH = (totalDAI * 1e27) / priceRay;
-        
-        return p.baseRate + premiumETH;
+        return underwriterPremium;
     }
 
     // --- Premium Distribution ---

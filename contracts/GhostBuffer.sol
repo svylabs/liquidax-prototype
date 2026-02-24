@@ -13,6 +13,8 @@ import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
  */
 contract GhostBuffer is ReentrancyGuard {
     enum FundingModel { FillOrKill, Instant }
+    enum Mechanism { CollateralInjection, RepayDebt }
+    enum Strategy { DynamicBand, OneShot }
     
     address public immutable borrower;
     uint256 public immutable fillDuration;
@@ -20,10 +22,13 @@ contract GhostBuffer is ReentrancyGuard {
     uint256 public immutable activationDeadline;
     IERC20 public immutable asset;
     FundingModel public immutable fundingModel;
+    Mechanism public immutable mechanism;
+    Strategy public immutable strategy;
 
     uint256 public totalPremium; 
     uint256 public totalBuffer;
     bool public isActivated;
+    uint256 public protocolFeeAmount;
 
     mapping(address => uint256) internal underwriterBufferContribution;
     mapping(address => uint256) public premiumClaimed;
@@ -45,7 +50,9 @@ contract GhostBuffer is ReentrancyGuard {
         uint256 _fillDuration,
         uint256 _minimumBuffer,
         address _asset,
-        FundingModel _fundingModel
+        FundingModel _fundingModel,
+        Mechanism _mechanism,
+        Strategy _strategy
     ) payable {
         require(_borrower != address(0), "Invalid borrower");
         require(_fillDuration > 0, "Duration must be > 0");
@@ -57,8 +64,23 @@ contract GhostBuffer is ReentrancyGuard {
         activationDeadline = block.timestamp + _fillDuration;
         asset = IERC20(_asset);
         fundingModel = _fundingModel;
-        totalPremium = msg.value;
+        mechanism = _mechanism;
+        strategy = _strategy;
+        
+        protocolFeeAmount = msg.value;
         targetAmount = _minimumBuffer;
+    }
+
+    /**
+     * @dev Allows the protocol to withdraw collected ETH fees.
+     */
+    function withdrawProtocolFees(address payable treasury) external {
+        // In a real system, this would be restricted to a DAO/Admin.
+        // For the prototype, anyone can trigger the push to treasury for simplicity.
+        uint256 balance = protocolFeeAmount;
+        protocolFeeAmount = 0;
+        (bool success, ) = treasury.call{value: balance}("");
+        require(success, "Fee transfer failed");
     }
 
     /**

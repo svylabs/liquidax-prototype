@@ -18,13 +18,26 @@ interface DeployProtectionArgs {
     actor?: string;
     scenario: string;
     model?: string;
+    mechanism?: string;
+    strategy?: string;
     duration?: string;
     minBuffer?: string;
 }
 
 export async function deployProtection(params: DeployProtectionArgs) {
     const { ethers } = require("hardhat");
-    const { name: gbufrName, loan: loanName, ratio: targetRatio = "200", actor: botName, scenario: scenarioPath, model = "FillOrKill", duration, minBuffer: minBufferIn } = params;
+    const {
+        name: gbufrName,
+        loan: loanName,
+        ratio: targetRatio = "1.2",
+        actor: botName,
+        scenario: scenarioPath,
+        model = "Instant",
+        mechanism = "RepayDebt",
+        strategy = "DynamicBand",
+        duration,
+        minBuffer: minBufferIn
+    } = params;
 
     if (!gbufrName || !loanName || !scenarioPath) {
         throw new Error("Missing gbufr name, loan name or scenario path");
@@ -62,13 +75,18 @@ export async function deployProtection(params: DeployProtectionArgs) {
     const fillDuration = duration ? Number(duration) : 3600 * 24 * 7;
     const minBuffer = minBufferIn ? ethers.parseEther(minBufferIn) : ethers.parseEther("1000");
     const fundingModel = model === "Instant" ? 1 : 0;
+    const mechanismType = mechanism === "CollateralInjection" ? 0 : 1;
+    const strategyType = strategy === "OneShot" ? 1 : 0;
 
-    // Mapping 200% CR logic to HF for CLI compatibility
-    // targetRatio is e.g. "200" for 200%
-    // If targetRatio = 200, targetHF = 1.33? No, Maker mat is usually 1.5. 
-    // Let's stick to explicit HF for now or simple mapping.
-    // If user provides ratio=200, we'll use targetHF = 1.2 for now as in narration.
-    const targetHF = ethers.parseUnits("1.2", 18);
+    const assetAddr = mechanism === "CollateralInjection" ? WETH : DAI;
+    const joinAddr = mechanism === "CollateralInjection" ? MCD_JOIN_ETH_A : MCD_JOIN_DAI;
+
+    // Use default protocol fees (sane defaults for prototype)
+    const baseRate = ethers.parseEther("0.01");
+    const durationFee = 0n; // Simple for now
+    const totalProtocolFee = baseRate + durationFee;
+
+    const targetHF = ethers.parseUnits(targetRatio, 18);
     const triggerHF = ethers.parseUnits("1.1", 18);
 
     const ProtectionFactory = await ethers.getContractFactory("MakerProtectionContract", botWallet);
@@ -77,27 +95,33 @@ export async function deployProtection(params: DeployProtectionArgs) {
         borrower.address,
         fillDuration,
         minBuffer,
-        DAI,
+        assetAddr,
         fundingModel,
+        mechanismType,
+        strategyType,
         MCD_VAT,
         MCD_SPOTTER,
         CDP_MANAGER,
-        MCD_JOIN_DAI,
+        joinAddr,
         cdpId,
         triggerHF,
-        targetHF
+        targetHF,
+        mechanism === "CollateralInjection", // useEthJoin
+        { value: totalProtocolFee }
     );
     await protection.waitForDeployment();
     const protectionAddr = await protection.getAddress();
 
-    log.success(`GhostBuffer '${gbufrName}' deployed at: ${protectionAddr} by bot ${botName || "default"}`);
+    log.success(`GhostBuffer '${gbufrName}' setup at: ${protectionAddr} with Protocol Fee: ${ethers.formatEther(totalProtocolFee)} ETH`);
 
     const { updateNamedEntity } = require("./actor-utils");
     updateNamedEntity(scenarioPath, "gbufrs", gbufrName, {
         address: protectionAddr,
         borrower: borrowerName,
+        mechanism,
+        strategy,
         triggerHF: "1.1",
-        targetHF: "1.2"
+        targetHF: targetRatio
     });
 
     return {
@@ -105,8 +129,10 @@ export async function deployProtection(params: DeployProtectionArgs) {
         actor: botName || "default",
         borrower: borrowerName,
         cdpId,
+        mechanism,
+        strategy,
         triggerHF: "1.1",
-        targetHF: "1.2",
+        targetHF: targetRatio,
         txHash: protection.deploymentTransaction()?.hash
     };
 }
@@ -234,6 +260,10 @@ export async function topup(params: TopupArgs) {
     const ethBal = await ethers.provider.getBalance(wallet.address);
     log.info(`Wallet ETH balance: ${ethers.formatEther(ethBal)} ETH`);
 
+    const gbufrName = loan.gbufrName;
+    const gbufr = scenario.parameters.gbufrs?.[gbufrName];
+    const mechanism = gbufr?.mechanism || "RepayDebt";
+
     log.info(`Attaching protection at ${protectionAddr}...`);
     const protection = await ethers.getContractAt([
         "function protect()",
@@ -243,7 +273,8 @@ export async function topup(params: TopupArgs) {
 
     const used = await (protection as any).totalUsed();
     const total = await (protection as any).totalBuffer();
-    log.info(`Buffer status: ${ethers.formatEther(used)} / ${ethers.formatEther(total)} DAI used`);
+    const symbol = mechanism === "CollateralInjection" ? "WETH" : "DAI";
+    log.info(`Buffer status: ${ethers.formatEther(used)} / ${ethers.formatEther(total)} ${symbol} used`);
 
     log.info(`Calling protect()...`);
     const protectionPlus = await ethers.getContractAt([
@@ -264,7 +295,7 @@ export async function topup(params: TopupArgs) {
             if (parsed?.name === "RescueExecuted") {
                 const { hfBefore, hfAfter, amount } = parsed.args;
                 log.success(`Rescued: ${ethers.formatEther(hfBefore)} -> ${ethers.formatEther(hfAfter)}`);
-                log.info(`Amount injected: ${ethers.formatEther(amount)} DAI`);
+                log.info(`Amount injected: ${ethers.formatEther(amount)} ${symbol}`);
                 acted = true;
             } else if (parsed?.name === "RebalanceExecuted") {
                 const { hfBefore, hfAfter, amount } = parsed.args;
@@ -272,7 +303,7 @@ export async function topup(params: TopupArgs) {
                 log.info(`Amount reclaimed: ${ethers.formatEther(amount)}`);
                 acted = true;
             } else if (parsed?.name === "Injected") {
-                log.info(`>>> INJECTED: ${ethers.formatEther(parsed.args.amount)} DAI into Vault`);
+                log.info(`>>> INJECTED: ${ethers.formatEther(parsed.args.amount)} ${symbol} into Vault`);
             } else if (parsed?.name === "Reclaimed") {
                 log.info(`<<< RECLAIMED: ${ethers.formatEther(parsed.args.amount)} from Vault`);
             }

@@ -39,6 +39,30 @@ actorScope.task("check", "Check ETH and DAI balances of an actor")
         await checkBalance(taskArgs);
     });
 
+actorScope.task("wrap", "Wrap ETH into WETH for an actor")
+    .addParam("actor", "Actor name")
+    .addParam("amount", "Amount of ETH to wrap")
+    .addParam("scenario", "Path to scenario JSON file")
+    .setAction(async (taskArgs) => {
+        const { ethers } = require("hardhat");
+        const { loadScenario, getActor, getWallet } = require("../scripts/actors/actor-utils");
+        const { WETH } = require("../test/addresses");
+
+        const scenario = loadScenario(taskArgs.scenario);
+        const actor = getActor(scenario, taskArgs.actor);
+        if (!actor) throw new Error("Actor not found");
+
+        const wallet = await getWallet(actor.privateKey);
+        const weth = await ethers.getContractAt([
+            "function deposit() public payable",
+            "function balanceOf(address) view returns (uint256)"
+        ], WETH, wallet);
+
+        console.log(`Wrapping ${taskArgs.amount} ETH for ${taskArgs.actor}...`);
+        await (await weth.deposit({ value: ethers.parseEther(taskArgs.amount) })).wait();
+        console.log(`Done! New WETH Balance: ${ethers.formatEther(await weth.balanceOf(actor.address))} WETH`);
+    });
+
 // --- Gbufr Scope (Public API) ---
 
 gbufrScope.task("introspect", "Comprehensive health and state report of a loan")
@@ -68,13 +92,15 @@ gbufrScope.task("fund", "Buy protection for a vault (Band Model)")
         await buyProtection(taskArgs);
     });
 
-gbufrScope.task("deploy", "Deploy a GhostBuffer for a loan")
+gbufrScope.task("setup", "Setup a GhostBuffer for a loan (Protocol Fee paid here)")
     .addParam("name", "Name of the GhostBuffer")
     .addParam("loan", "Loan name")
     .addOptionalParam("actor", "Bot signer name (optional)")
-    .addOptionalParam("model", "Funding model (FillOrKill, Instant)", "FillOrKill")
-    .addOptionalParam("duration", "Fill duration in seconds", "604800")
-    .addOptionalParam("minbuffer", "Minimum buffer amount in DAI", "1000")
+    .addOptionalParam("model", "Funding model (FillOrKill, Instant)", "Instant")
+    .addOptionalParam("mechanism", "Protection mechanism (CollateralInjection, RepayDebt)", "RepayDebt")
+    .addOptionalParam("strategy", "Protection strategy (DynamicBand, OneShot)", "DynamicBand")
+    .addOptionalParam("duration", "Protection duration in seconds", "604800") // 1 week
+    .addOptionalParam("minbuffer", "Minimum buffer amount in Asset", "1000")
     .addParam("scenario", "Path to scenario JSON file")
     .setAction(async (taskArgs) => {
         await deployProtection({
@@ -105,6 +131,7 @@ gbufrScope.task("execute", "Trigger a top-up (rescue) transaction")
 poolScope.task("deploy", "Deploy a new InstantUnderwriterPool")
     .addParam("name", "Name of the pool")
     .addParam("actor", "Manager name")
+    .addOptionalParam("asset", "Asset name (DAI, WETH)", "DAI")
     .addParam("scenario", "Path to scenario JSON file")
     .setAction(async (taskArgs) => {
         const { deployPool } = require("../scripts/actors/pool");
@@ -126,6 +153,8 @@ poolScope.task("fund", "Request liquidity for a vault from a pool")
     .addParam("actor", "Borrower name")
     .addParam("amount", "Buffer amount to request (DAI)")
     .addParam("duration", "Duration in seconds")
+    .addOptionalParam("loan", "Loan name")
+    .addOptionalParam("gbufr", "Gbufr name")
     .addParam("scenario", "Path to scenario JSON file")
     .setAction(async (taskArgs) => {
         const { buyProtectionFromPool } = require("../scripts/actors/pool");
@@ -180,7 +209,7 @@ loanScope.task("reclaim", "Reclaim a vault if protection activation failed")
 // --- Internal/Utility Tasks (Peglock) ---
 
 peglockScope.task("check", "Check Health Factor for a protected vault")
-    .addParam("borrower", "Borrower name")
+    .addParam("loan", "Loan name")
     .addParam("scenario", "Path to scenario JSON file")
     .setAction(async (taskArgs) => {
         const { checkHf } = require("../scripts/actors/bot");

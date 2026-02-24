@@ -6,7 +6,8 @@ import {
     IPROXY_ACTIONS_ABI,
     ICDP_MANAGER_ABI,
     IERC20_ABI,
-    IVAT_ABI
+    IVAT_ABI,
+    ISPOTTER_ABI
 } from "../../test/abis";
 import {
     PROXY_REGISTRY,
@@ -18,6 +19,7 @@ import {
     MCD_JOIN_DAI,
     ILK_ETH_A,
     DAI,
+    MCD_SPOTTER
 } from "../../test/addresses";
 import { getWallet, log, loadScenario, updateScenarioActor, getActor } from "./actor-utils";
 
@@ -309,28 +311,45 @@ export async function getQuote(params: BuyProtectionArgs) {
     if (!borrowerActor) throw new Error(`Actor ${loan.owner} not found`);
 
     const wallet = await getWallet(borrowerActor.privateKey);
+    const vat = await ethers.getContractAt(IVAT_ABI, MCD_VAT, wallet);
+    const spotter = await ethers.getContractAt(ISPOTTER_ABI, MCD_SPOTTER, wallet);
+
     const pool = await ethers.getContractAt([
         "function getPrice(uint256,uint256) view returns (uint256)",
-        "function calculateSurvivalBuffer(uint256,uint256,uint256,uint256) view returns (uint256)",
+        "function calculateSurvivalBuffer(uint256,uint256,uint256,uint256,bool) view returns (uint256)",
+        "function asset() view returns (address)"
     ], poolAddr, wallet);
 
+    const { spot } = await vat.ilks(ILK_ETH_A);
+    const par = await spotter.par();
+    const { mat } = await spotter.ilks(ILK_ETH_A);
+    const currentPriceRay = (BigInt(spot) * BigInt(mat)) / BigInt(par);
+
     const debtWei = ethers.parseEther(String(loan.daiBorrowed || "1000"));
-    const currentPrice = ethers.parseUnits("2500", 27);
     const ltv = 8000;
 
-    log.info(`[Quote] Calculating survival buffer for ${drops} drops...`);
-    const bufferAmount = await pool.calculateSurvivalBuffer(debtWei, currentPrice, ltv, drops);
+    // Determine mechanism
+    const gbufrName = loan.gbufrName;
+    const gbufr = scenario.parameters.gbufrs?.[gbufrName];
+    const isInjection = gbufr ? (gbufr.mechanism === "CollateralInjection") : false;
+
+    log.info(`[Quote] Calculating survival buffer for ${drops} drops using ${isInjection ? "CollateralInjection" : "RepayDebt"} mechanism...`);
+    const bufferAmount = await pool.calculateSurvivalBuffer(debtWei, currentPriceRay, ltv, Number(drops), isInjection);
 
     const durationSec = Number(duration) * 86400;
     const premium = await pool.getPrice(bufferAmount, durationSec);
+    const assetAddr = await pool.asset();
+    const asset = await ethers.getContractAt(IERC20_ABI, assetAddr, wallet);
+    const symbol = await asset.symbol();
 
-    log.info(`[Quote] Required Buffer: ${ethers.formatEther(bufferAmount)} DAI`);
-    log.info(`[Quote] Estimated Premium: ${ethers.formatEther(premium)} ETH`);
+    log.info(`[Quote] Required Buffer: ${ethers.formatEther(bufferAmount)} ${symbol}`);
+    log.info(`[Quote] Estimated Premium: ${ethers.formatEther(premium)} ${symbol}`);
 
     return {
         bufferAmount: ethers.formatEther(bufferAmount),
         premium: ethers.formatEther(premium),
-        poolAddr
+        poolAddr,
+        symbol
     };
 }
 
@@ -358,17 +377,25 @@ export async function buyProtection(params: BuyProtectionArgs) {
 
     const pool = await ethers.getContractAt([
         "function requestLiquidity(uint256,uint256,address) payable returns (address)",
+        "function asset() view returns (address)"
     ], quote.poolAddr, wallet);
 
     const bufferAmountWei = ethers.parseEther(quote.bufferAmount);
-    const premiumWei = ethers.parseEther(quote.premium);
+    const premiumAssetWei = ethers.parseEther(quote.premium);
     const durationSec = Number(duration) * 86400;
 
     log.info(`Buying protection for loan '${loanName}' from Pool ${quote.poolAddr}...`);
     const protectionAddr = loan.protectionAddr;
     if (!protectionAddr) throw new Error(`Loan '${loanName}' has no protection contract linked. Use 'gbufr link' first.`);
 
-    const tx = await pool.requestLiquidity(bufferAmountWei, durationSec, protectionAddr, { value: premiumWei });
+    const assetAddr = await pool.asset();
+    const asset = await ethers.getContractAt(IERC20_ABI, assetAddr, wallet);
+    const symbol = await asset.symbol();
+
+    log.info(`Approving ${quote.premium} ${symbol} for premium...`);
+    await (await asset.approve(quote.poolAddr, premiumAssetWei)).wait();
+
+    const tx = await pool.requestLiquidity(bufferAmountWei, durationSec, protectionAddr);
     await tx.wait();
 
     log.success(`Protection funded for loan '${loanName}' via GhostBuffer ${protectionAddr}!`);

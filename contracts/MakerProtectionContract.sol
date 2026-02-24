@@ -20,6 +20,7 @@ contract MakerProtectionContract is GhostBuffer {
     uint256 public immutable cdpId;
     uint256 public immutable triggerHF; // e.g. 1.1e18
     uint256 public immutable targetHF;  // e.g. 1.25e18
+    bool public immutable useEthJoin;
     uint256 public constant EFFICIENCY_CEILING = 1.35 * 1e18; // Reclaim if HF > 1.35
 
     event RescueExecuted(uint256 hfBefore, uint256 hfAfter, uint256 amount);
@@ -31,16 +32,19 @@ contract MakerProtectionContract is GhostBuffer {
         address _borrower,
         uint256 _fillDuration,
         uint256 _minimumBuffer,
-        address _dai,
+        address _asset,
         FundingModel _fundingModel,
+        Mechanism _mechanism,
+        Strategy _strategy,
         address _vat,
         address _spotter,
         address _cdpManager,
         address _daiJoin,
         uint256 _cdpId,
         uint256 _triggerHF,
-        uint256 _targetHF
-    ) GhostBuffer(_borrower, _fillDuration, _minimumBuffer, _dai, _fundingModel) payable {
+        uint256 _targetHF,
+        bool _useEthJoin
+    ) GhostBuffer(_borrower, _fillDuration, _minimumBuffer, _asset, _fundingModel, _mechanism, _strategy) payable {
         vat = IVat(_vat);
         spotter = ISpotter(_spotter);
         cdpManager = ICdpManager(_cdpManager);
@@ -48,13 +52,14 @@ contract MakerProtectionContract is GhostBuffer {
         cdpId = _cdpId;
         triggerHF = _triggerHF;
         targetHF = _targetHF;
+        useEthJoin = _useEthJoin;
     }
 
     function protect() external nonReentrant {
         uint256 currentHF = getHealthFactor();
         
-        if (currentHF < triggerHF) {
-            _injectToTarget(currentHF);
+        if (strategy == Strategy.OneShot || currentHF < triggerHF) {
+            _executeRescue(currentHF);
         } else if (currentHF > EFFICIENCY_CEILING) {
             _reclaimToTarget(currentHF);
         }
@@ -73,7 +78,27 @@ contract MakerProtectionContract is GhostBuffer {
         return (totalCollateralValueRAD * 1e18) / (totalDebtValueRAD * mat / 1e27);
     }
 
-    function _injectToTarget(uint256 currentHF) internal {
+    function _executeRescue(uint256 currentHF) internal {
+        if (strategy == Strategy.OneShot) {
+            uint256 amount = totalBuffer - totalUsed;
+            if (amount == 0) return;
+            
+            if (mechanism == Mechanism.CollateralInjection) {
+                _applyCollateral(amount);
+            } else {
+                _applyRepayment(amount);
+            }
+            emit RescueExecuted(currentHF, getHealthFactor(), amount);
+        } else {
+            if (mechanism == Mechanism.CollateralInjection) {
+                _injectCollateralToTarget(currentHF);
+            } else {
+                _repayDebtToTarget(currentHF);
+            }
+        }
+    }
+
+    function _repayDebtToTarget(uint256 currentHF) internal {
         bytes32 ilk = cdpManager.ilks(cdpId);
         address urn = cdpManager.urns(cdpId);
         (uint256 ink, uint256 art) = vat.urns(ilk, urn);
@@ -101,14 +126,62 @@ contract MakerProtectionContract is GhostBuffer {
         }
 
         if (dart > 0) {
-            _pullFunds(daiToPull);
-            asset.approve(address(daiJoin), daiToPull);
-            daiJoin.join(urn, daiToPull);
-            cdpManager.frob(cdpId, 0, -int256(dart));
-            
-            emit Injected(daiToPull);
+            _applyRepayment(daiToPull);
             emit RescueExecuted(currentHF, getHealthFactor(), daiToPull);
         }
+    }
+
+    function _injectCollateralToTarget(uint256 currentHF) internal {
+        bytes32 ilk = cdpManager.ilks(cdpId);
+        address urn = cdpManager.urns(cdpId);
+        (, uint256 art) = vat.urns(ilk, urn);
+        (, uint256 rate, , , ) = vat.ilks(ilk);
+        (, uint256 mat) = spotter.ilks(ilk);
+        
+        if (art == 0) return;
+
+        uint256 totalDebtValueRAD = art * rate;
+        uint256 targetCollateralValueRAD = (targetHF * (totalDebtValueRAD * mat / 1e27)) / 1e18;
+        
+        (uint256 ink, ) = vat.urns(ilk, urn);
+        uint256 currentColValueRAD = ink * getCurrentPrice(ilk);
+        
+        if (currentColValueRAD >= targetCollateralValueRAD) return;
+        
+        uint256 deficitRAD = targetCollateralValueRAD - currentColValueRAD;
+        uint256 gemToInject = deficitRAD / getCurrentPrice(ilk);
+        
+        uint256 available = totalBuffer - totalUsed;
+        if (gemToInject > available) gemToInject = available;
+
+        if (gemToInject > 0) {
+            _applyCollateral(gemToInject);
+            emit RescueExecuted(currentHF, getHealthFactor(), gemToInject);
+        }
+    }
+
+    function _applyRepayment(uint256 amount) internal {
+        _pullFunds(amount);
+        address urn = cdpManager.urns(cdpId);
+        bytes32 ilk = cdpManager.ilks(cdpId);
+        (, uint256 rate, , , ) = vat.ilks(ilk);
+        uint256 dart = (amount * 1e27) / rate;
+        
+        asset.approve(address(daiJoin), amount);
+        daiJoin.join(urn, amount);
+        cdpManager.frob(cdpId, 0, -int256(dart));
+        emit Injected(amount);
+    }
+
+    function _applyCollateral(uint256 amount) internal {
+        _pullFunds(amount);
+        address urn = cdpManager.urns(cdpId);
+        
+        asset.approve(address(daiJoin), amount);
+        // Standard GemJoin (or DAI Join) interface: join(address, uint)
+        IDaiJoin(address(daiJoin)).join(urn, amount);
+        cdpManager.frob(cdpId, int256(amount), 0);
+        emit Injected(amount);
     }
 
     function _reclaimToTarget(uint256 currentHF) internal {
