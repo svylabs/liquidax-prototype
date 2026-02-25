@@ -1,0 +1,1 @@
+import { ethers } from 'hardhat'; async function main() { const manager = await ethers.getContractAt('ICdpManager', '0x5ef30b9986345249bc32d8928b7ee64de9435e39'); const owner = await manager.owns(32047); console.log('CDP 32047 Owner:', owner); } main();

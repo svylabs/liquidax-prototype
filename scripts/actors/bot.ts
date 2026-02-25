@@ -22,6 +22,7 @@ interface DeployProtectionArgs {
     strategy?: string;
     duration?: string;
     minBuffer?: string;
+    fee?: string;
 }
 
 export async function deployProtection(params: DeployProtectionArgs) {
@@ -36,7 +37,8 @@ export async function deployProtection(params: DeployProtectionArgs) {
         mechanism = "RepayDebt",
         strategy = "DynamicBand",
         duration,
-        minBuffer: minBufferIn
+        minBuffer: minBufferIn,
+        fee: manualFee
     } = params;
 
     if (!gbufrName || !loanName || !scenarioPath) {
@@ -81,15 +83,32 @@ export async function deployProtection(params: DeployProtectionArgs) {
     const assetAddr = mechanism === "CollateralInjection" ? WETH : DAI;
     const joinAddr = mechanism === "CollateralInjection" ? MCD_JOIN_ETH_A : MCD_JOIN_DAI;
 
-    // Use default protocol fees (sane defaults for prototype)
-    const baseRate = ethers.parseEther("0.01");
-    const durationFee = 0n; // Simple for now
-    const totalProtocolFee = baseRate + durationFee;
+    // Use protocol fees from governance if available
+    let totalProtocolFee = ethers.parseEther("0.01"); // Default fallback
+
+    if (manualFee) {
+        totalProtocolFee = ethers.parseEther(manualFee);
+        log.info(`Using manual protocol fee: ${manualFee} ETH`);
+    } else if (scenario.system && scenario.system.governance) {
+        try {
+            const governance = await ethers.getContractAt("ProtocolGovernance", scenario.system.governance, botWallet);
+            totalProtocolFee = await governance.calculateFee(fillDuration);
+            log.info(`Calculated protocol fee from governance: ${ethers.formatEther(totalProtocolFee)} ETH`);
+        } catch (e) {
+            log.warn("Failed to fetch fee from governance, using default 0.01 ETH");
+        }
+    } else {
+        const baseRate = ethers.parseEther("0.01");
+        const durationFee = 0n;
+        totalProtocolFee = baseRate + durationFee;
+    }
 
     const targetHF = ethers.parseUnits(targetRatio, 18);
     const triggerHF = ethers.parseUnits("1.1", 18);
 
     const ProtectionFactory = await ethers.getContractFactory("MakerProtectionContract", botWallet);
+
+    const protocolTreasury = (scenario.system && scenario.system.treasury) || ethers.ZeroAddress;
 
     const protection = await ProtectionFactory.deploy(
         borrower.address,
@@ -107,6 +126,7 @@ export async function deployProtection(params: DeployProtectionArgs) {
         triggerHF,
         targetHF,
         mechanism === "CollateralInjection", // useEthJoin
+        protocolTreasury,
         { value: totalProtocolFee }
     );
     await protection.waitForDeployment();
@@ -319,6 +339,26 @@ export async function topup(params: TopupArgs) {
     return {
         txHash: tx.hash
     };
+}
+
+export async function topupProtocolFee(params: { gbufr: string, amount: string, actor?: string, scenario: string }) {
+    const { ethers } = require("hardhat");
+    const { gbufr: gbufrName, amount, actor: actorName, scenario: scenarioPath } = params;
+
+    const scenario = loadScenario(scenarioPath);
+    const gbufr = scenario.parameters.gbufrs?.[gbufrName];
+    if (!gbufr) throw new Error(`GhostBuffer ${gbufrName} not found`);
+
+    const wallet = actorName ? await getWallet(getActor(scenario, actorName)?.privateKey) : await getWallet();
+
+    log.info(`Topping up protocol fee for ${gbufrName} at ${gbufr.address} with ${amount} ETH...`);
+    const buffer = await ethers.getContractAt(["function topupProtocolFee() payable"], gbufr.address, wallet);
+
+    const tx = await buffer.topupProtocolFee({ value: ethers.parseEther(amount) });
+    await tx.wait();
+
+    log.success(`Successfully topped up protoocl fee!`);
+    return { txHash: tx.hash };
 }
 
 interface ComputeTopupArgs {

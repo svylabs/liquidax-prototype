@@ -28,7 +28,9 @@ contract GhostBuffer is ReentrancyGuard {
     uint256 public totalPremium; 
     uint256 public totalBuffer;
     bool public isActivated;
-    uint256 public protocolFeeAmount;
+    uint256 public protocolFeeAmount; // ETH held for protocol fees
+    bool public protocolFeePaid;
+    address public protocolTreasury;
 
     mapping(address => uint256) internal underwriterBufferContribution;
     mapping(address => uint256) public premiumClaimed;
@@ -44,6 +46,8 @@ contract GhostBuffer is ReentrancyGuard {
     event Withdrawn(address indexed underwriter, uint256 amount);
     event PremiumIncreased(uint256 addition);
     event PremiumClaimed(address indexed underwriter, uint256 amount);
+    event DebugPay(address indexed caller, address indexed treasury, uint256 amount, uint256 balance);
+
 
     constructor(
         address _borrower,
@@ -52,9 +56,11 @@ contract GhostBuffer is ReentrancyGuard {
         address _asset,
         FundingModel _fundingModel,
         Mechanism _mechanism,
-        Strategy _strategy
+        Strategy _strategy,
+        address _protocolTreasury
     ) payable {
         require(_borrower != address(0), "Invalid borrower");
+        require(_protocolTreasury != address(0), "Invalid treasury");
         require(_fillDuration > 0, "Duration must be > 0");
         require(_minimumBuffer > 0, "Min buffer must be > 0");
 
@@ -67,16 +73,37 @@ contract GhostBuffer is ReentrancyGuard {
         mechanism = _mechanism;
         strategy = _strategy;
         
+        protocolTreasury = _protocolTreasury;
         protocolFeeAmount = msg.value;
         targetAmount = _minimumBuffer;
     }
 
     /**
-     * @dev Allows the protocol to withdraw collected ETH fees.
+     * @dev Allows anyone to top up the protocol fee bucket.
+     */
+    function topupProtocolFee() external payable {
+        protocolFeeAmount += msg.value;
+    }
+
+    /**
+     * @dev Allows the treasury to collect the protocol fee.
+     */
+    function payProtocolFee(uint256 amount) external {
+        emit DebugPay(msg.sender, protocolTreasury, amount, protocolFeeAmount);
+        require(msg.sender == protocolTreasury, "Only treasury");
+        require(protocolFeeAmount >= amount, "Insufficient fee balance");
+        protocolFeeAmount -= amount;
+        protocolFeePaid = true;
+        (bool success, ) = msg.sender.call{value: amount}("");
+        require(success, "Fee transfer failed");
+    }
+
+    /**
+     * @dev Allows the protocol to withdraw collected ETH fees (legacy/manual).
      */
     function withdrawProtocolFees(address payable treasury) external {
-        // In a real system, this would be restricted to a DAO/Admin.
-        // For the prototype, anyone can trigger the push to treasury for simplicity.
+        // Restricted to borrower or protocol admin in a real system
+        require(msg.sender == borrower, "Only borrower"); 
         uint256 balance = protocolFeeAmount;
         protocolFeeAmount = 0;
         (bool success, ) = treasury.call{value: balance}("");

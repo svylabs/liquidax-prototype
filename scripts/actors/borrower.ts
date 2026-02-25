@@ -211,9 +211,12 @@ export async function protectVault(params: ProtectVaultArgs) {
     const proxyActions = await ethers.getContractAt(IPROXY_ACTIONS_ABI, PROXY_ACTIONS, signerWallet);
 
     log.info(`Transferring Vault ${cdpId} (Loan: ${loanName}) to ProtectionContract ${protectionAddr}...`);
+    log.info(`DEBUG: give(${CDP_MANAGER}, ${cdpId}, ${protectionAddr})`);
 
     const giveCalldata = proxyActions.interface.encodeFunctionData("give", [CDP_MANAGER, cdpId, protectionAddr]);
-    const tx = await proxy.execute(PROXY_ACTIONS, giveCalldata);
+    const tx = await proxy.execute(PROXY_ACTIONS, giveCalldata, {
+        gasLimit: 500_000
+    });
     await tx.wait();
 
     log.success(`Vault ${cdpId} (Loan: ${loanName}) protected! Ownership transferred to ${protectionAddr} (Gbufr: ${gbufrName})`);
@@ -291,6 +294,7 @@ interface BuyProtectionArgs {
     drops?: string;
     pool?: string; // pool name
     actor?: string; // signer
+    premium?: string; // manual premium
 }
 
 export async function getQuote(params: BuyProtectionArgs) {
@@ -355,7 +359,7 @@ export async function getQuote(params: BuyProtectionArgs) {
 
 export async function buyProtection(params: BuyProtectionArgs) {
     const { ethers } = require("hardhat");
-    const { loan: loanName, scenario: scenarioPath, duration = "30", drops = "3", pool: poolName = "MainPool", actor: actorName } = params;
+    const { loan: loanName, scenario: scenarioPath, duration = "30", drops = "3", pool: poolName = "MainPool", actor: actorName, premium: manualPremium } = params;
 
     const quote = await getQuote(params);
     const scenario = loadScenario(scenarioPath);
@@ -381,7 +385,11 @@ export async function buyProtection(params: BuyProtectionArgs) {
     ], quote.poolAddr, wallet);
 
     const bufferAmountWei = ethers.parseEther(quote.bufferAmount);
-    const premiumAssetWei = ethers.parseEther(quote.premium);
+    let premiumAssetWei = ethers.parseEther(quote.premium);
+    if (manualPremium) {
+        premiumAssetWei = ethers.parseEther(manualPremium);
+        log.info(`Using manual premium: ${manualPremium} DAI`);
+    }
     const durationSec = Number(duration) * 86400;
 
     log.info(`Buying protection for loan '${loanName}' from Pool ${quote.poolAddr}...`);

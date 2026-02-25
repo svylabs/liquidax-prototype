@@ -11,11 +11,12 @@ interface PoolArgs {
     buffer?: string;
     loan?: string;
     gbufr?: string;
+    treasury?: string;
 }
 
-export async function deployPool(params: PoolArgs & { asset?: string }) {
+export async function deployPool(params: PoolArgs & { asset?: string, treasury?: string }) {
     const { ethers } = require("hardhat");
-    const { actor: actorName, scenario: scenarioPath, name: poolName, asset: assetName = "DAI" } = params;
+    const { actor: actorName, scenario: scenarioPath, name: poolName, asset: assetName = "DAI", treasury: treasuryAddr } = params;
     if (!poolName) throw new Error("Pool name required");
 
     const scenario = loadScenario(scenarioPath);
@@ -40,7 +41,9 @@ export async function deployPool(params: PoolArgs & { asset?: string }) {
     const optimalUtilization = 8000n;
     const surgeAPR = 30000n;
 
-    await pool.setPricingParams(baseRate, durationRate, poolAPR, optimalUtilization, surgeAPR);
+    const protocolTreasury = treasuryAddr || (scenario.system && scenario.system.treasury) || ethers.ZeroAddress;
+
+    await pool.setPricingParams(baseRate, durationRate, poolAPR, optimalUtilization, surgeAPR, protocolTreasury);
 
     log.success(`InstantUnderwriterPool '${poolName}' deployed at: ${poolAddr}`);
 

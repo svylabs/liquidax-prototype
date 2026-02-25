@@ -1,0 +1,1 @@
+import { ethers } from 'hardhat'; async function main() { const gov = await ethers.getContractAt('ProtocolGovernance', '0xBE1f196001D58586Aa78eFdeC47a44f107b70AbC'); const [b, d] = await gov.getFeeBreakdown(2592000); console.log('Base:', ethers.formatEther(b)); console.log('Duration:', ethers.formatEther(d)); console.log('Total:', ethers.formatEther(b + d)); } main();

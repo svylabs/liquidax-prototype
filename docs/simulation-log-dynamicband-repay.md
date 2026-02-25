@@ -1,159 +1,115 @@
-# Simulation Log: Dynamic Band Repay Mechanism (DAI)
+# Simulation Log: Dynamic Band Strategy (Model B)
 
-This log documents the **literal terminal outputs** for the verification of the **Dynamic Band** strategy with the **RepayDebt** mechanism.
+This log documents the **literal terminal outputs** for the verification of the **Dynamic Band** strategy with the **RepayDebt** mechanism using **DAI**, funded via the automated **gbufr fund** command.
 
-## 1. Setup Actors
+## 1. Setup Actors and Pool
 
-### alice_b (Borrower) and bob_b (Underwriter)
+### Actors Setup
 ```bash
-npx hardhat actor create --name alice_b --funding 100 --role borrower --scenario scenarios/final-b.json --network localnet
-npx hardhat actor create --name bob_b --funding 100 --role bot --scenario scenarios/final-b.json --network localnet
+npx hardhat actor create --name alice --role borrower --funding 100 --scenario scenarios/simulation-docs.json --network localnet
+npx hardhat actor create --name bob --role bot --funding 100 --scenario scenarios/simulation-docs.json --network localnet
+```
+
+### Bob deploys 'DaiPool' (DAI)
+```bash
+npx hardhat oracle update --price 2500 --scenario scenarios/simulation-docs.json --network localnet
+npx hardhat pool deploy --name DaiPool --actor bob --asset DAI --scenario scenarios/simulation-docs.json --network localnet
+npx hardhat pool stake --name DaiPool --amount 10000 --actor bob --scenario scenarios/simulation-docs.json --network localnet
+```
+
+## 2. Dynamic Band Protection Activation
+
+### Alice opens loan 'loan_B' (10 ETH / 10,000 DAI)
+```bash
+npx hardhat loan open --name loan_B --actor alice --eth 10 --dai 10000 --scenario scenarios/simulation-docs.json --network localnet
+```
+
+### Setup Dynamic Band Protection
+```bash
+npx hardhat gbufr setup --name gbufr_B --loan loan_B --mechanism RepayDebt --strategy DynamicBand --duration 2592000 --scenario scenarios/simulation-docs.json --network localnet
+npx hardhat gbufr link --loan loan_B --gbufr gbufr_B --actor alice --scenario scenarios/simulation-docs.json --network localnet
 ```
 **Output:**
 ```text
-[INFO] Creating actor alice_b with role borrower in scenario scenarios/final-b.json...
-[INFO] Funding alice_b at 0x1E081A6c0603C1Cf1bAe66761C9Ab602f0f4faBB with 100 ETH...
-[SUCCESS] Actor alice_b created and funded!
+[INFO] Deploying GhostBuffer for borrower alice (CDP: 32061)...
+[INFO] Calculated protocol fee from governance: 0.2692 ETH
+[SUCCESS] GhostBuffer 'gbufr_B' setup at: 0xF0B91CF28218fd5E5AC89eCc42E24476dba98e97 with Protocol Fee: 0.2692 ETH
 
-[INFO] Creating actor bob_b with role bot in scenario scenarios/final-b.json...
-[INFO] Funding bob_b at 0xB092E8113B2a06A8424Da1316D9c0d9f59F31E89 with 100 ETH...
-[SUCCESS] Actor bob_b created and funded!
+[INFO] Transferring Vault 32061 (Loan: loan_B) to ProtectionContract 0xF0B91CF28218fd5E5AC89eCc42E24476dba98e97...
+[INFO] DEBUG: give(0x5ef30b9986345249bc32d8928b7ee64de9435e39, 32061, 0xF0B91CF28218fd5E5AC89eCc42E24476dba98e97)
+[SUCCESS] Vault 32061 (Loan: loan_B) protected! Ownership transferred to 0xF0B91CF28218fd5E5AC89eCc42E24476dba98e97 (Gbufr: gbufr_B)
 ```
 
-### Initial Price: $2500
+### Fund Buffer (3 Drops via gbufr fund)
 ```bash
-npx hardhat oracle update --price 2500 --scenario scenarios/final-b.json --network localnet
+npx hardhat gbufr fund --loan loan_B --pool DaiPool --drops 3 --duration 30 --scenario scenarios/simulation-docs.json --network localnet
 ```
 **Output:**
 ```text
-[INFO] Current Oracle Price: $2499.99...
-[INFO] Updating price to: 2500.00 (Manual)
-[SUCCESS] Oracle price updated successfully!
+[INFO] [Quote] Using loan 'loan_B' (Debt: 10000 DAI) and pool 'DaiPool' at 0x623cEdFa1b6F9661a6F36E03841E1d7168B65E37
+[INFO] [Quote] Calculating survival buffer for 3 drops using RepayDebt mechanism...
+[INFO] [Quote] Required Buffer: 1248.458946330237527738 DAI
+[INFO] [Quote] Estimated Premium: 15.391959612290599657 DAI
+[INFO] Buying protection for loan 'loan_B' from Pool 0x623cEdFa1b6F9661a6F36E03841E1d7168B65E37...
+[INFO] Approving 15.391959612290599657 DAI for premium...
+[SUCCESS] Protection funded for loan 'loan_B' via GhostBuffer 0xF0B91CF28218fd5E5AC89eCc42E24476dba98e97!
 ```
 
-## 2. Underwriter Funding (Bob gets DAI)
+## 3. Market Stress and Band Rescue
 
-### Bob opens loan 'bobLoan_b' to get 20,000 DAI
+### Initial Introspect (DAI in Buffer)
 ```bash
-npx hardhat loan open --name bobLoan_b --actor bob_b --eth 50 --dai 20000 --scenario scenarios/final-b.json --network localnet
+npx hardhat gbufr introspect --loan loan_B --scenario scenarios/simulation-docs.json --network localnet
 ```
 **Output:**
 ```text
-[INFO] Using wallet: 0xB092E8113B2a06A8424Da1316D9c0d9f59F31E89 (bob_b)
-[INFO] No DSProxy found. Building one...
-[INFO] DSProxy built at: 0xBe56Cf230457eCf50972a279D975E444767bbaaB
-[INFO] DEBUG: Dust Limit for ETH-A is 7500 DAI
-[INFO] Opening named loan 'bobLoan_b' depositing 50 ETH and borrowing 20000 DAI...
-[INFO] Transaction sent: 0xd65399580b0676757f502476579698d28ed83451ac870cc54609dbcd2c
-[INFO] Captured CDP ID: 32024
-[SUCCESS] New DAI Balance: 20000.0 DAI
-```
-
-## 3. Pool and Gbufr Setup
-
-### Bob deploys 'pool_b' and stakes 10,000 DAI
-```bash
-npx hardhat pool deploy --name pool_b --actor bob_b --asset DAI --scenario scenarios/final-b.json --network localnet
-npx hardhat pool stake --name pool_b --amount 10000 --actor bob_b --scenario scenarios/final-b.json --network localnet
-```
-**Output:**
-```text
-[INFO] Deploying InstantUnderwriterPool 'pool_b' with manager bob_b for asset DAI...
-[SUCCESS] InstantUnderwriterPool 'pool_b' deployed at: 0xBEBF24f11B43B8C1006eeaA28b4c553Cde89258C
-
-[INFO] bob_b staking 10000 DAI in pool 'pool_b'...
-[SUCCESS] Successfully staked 10000 DAI in pool 'pool_b'
-```
-
-### Alice opens loan 'loan_b' (25 ETH / 15,000 DAI)
-```bash
-npx hardhat loan open --name loan_b --actor alice_b --eth 25 --dai 15000 --scenario scenarios/final-b.json --network localnet
-```
-**Output:**
-```text
-[INFO] Using wallet: 0x1E081A6c0603C1Cf1bAe66761C9Ab602f0f4faBB (alice_b)
-[INFO] No DSProxy found. Building one...
-[INFO] DSProxy built at: 0xBaD944B72e3c63A3097d72d8dFc66F36528b4075
-[INFO] DEBUG: Dust Limit for ETH-A is 7500 DAI
-[INFO] Opening named loan 'loan_b' depositing 25 ETH and borrowing 15000 DAI...
-[INFO] Transaction sent: 0x307d222f33d8b8cf4af4c22d6828fd6143d9b201c4d2076b748a671eccc82d24
-[INFO] Captured CDP ID: 32025
-[SUCCESS] New DAI Balance: 15000.0 DAI
-```
-
-### Setup Dynamic Band Protection (RepayDebt)
-```bash
-npx hardhat gbufr setup --name gbufr_b --loan loan_b --mechanism RepayDebt --strategy DynamicBand --scenario scenarios/final-b.json --network localnet
-npx hardhat gbufr link --loan loan_b --gbufr gbufr_b --actor alice_b --scenario scenarios/final-b.json --network localnet
-```
-**Output:**
-```text
-[INFO] Deploying GhostBuffer for borrower alice_b (CDP: 32025)...
-[SUCCESS] GhostBuffer 'gbufr_b' setup at: 0xe4C19783231316a3a25eE17c730b9AB7890Aee65 with Protocol Fee: 0.01 ETH
-
-[INFO] Transferring Vault 32025 (Loan: loan_b) to ProtectionContract 0xe4C19783231316a3a25eE17c730b9AB7890Aee65...
-[SUCCESS] Vault 32025 (Loan: loan_b) protected! Ownership transferred to 0xe4C19783231316a3a25eE17c730b9AB7890Aee65 (Gbufr: gbufr_b)
-```
-
-### Alice quotes and funds protection (3 drops survival)
-```bash
-npx hardhat gbufr quote --loan loan_b --pool pool_b --drops 3 --duration 30 --scenario scenarios/final-b.json --network localnet
-npx hardhat gbufr fund --loan loan_b --pool pool_b --drops 3 --duration 30 --scenario scenarios/final-b.json --network localnet
-```
-**Output:**
-```text
-[INFO] [Quote] Using loan 'loan_b' (Debt: 15000 DAI) and pool 'pool_b' at 0xBEBF24f11B43B8C1006eeaA28b4c553Cde89258C
-[INFO] [Quote] Calculating survival buffer for 3 drops...
-[INFO] [Quote] Required Buffer: 1872.688419495356291607 DAI
-[INFO] [Quote] Estimated Premium: 23.087939418435899485 DAI
-
-[INFO] Buying protection for loan 'loan_b' from Pool 0xBEBF24f11B43B8C1006eeaA28b4c553Cde89258C...
-[INFO] Approving 23.087939418435899485 DAI for premium...
-[SUCCESS] Protection funded for loan 'loan_b' via GhostBuffer 0xe4C19783231316a3a25eE17c730b9AB7890Aee65!
-```
-
-## 4. Market Stress and Rescue
-
-### Introspect (Funds in Buffer)
-```bash
-npx hardhat gbufr introspect --loan loan_b --scenario scenarios/final-b.json --network localnet
-```
-**Output:**
-```text
-[INFO] --- Loan Introspect: loan_b (CDP: 32025) ---
+[INFO] --- Loan Introspect: loan_B (CDP: 32061) ---
 [INFO] Status: 🛡️ PROTECTED
-[INFO] GhostBuffer: 0xe4C19783231316a3a25eE17c730b9AB7890Aee65
-[INFO] Buffer: 1872.69 DAI
-[INFO] Collateral: 25.0000 ETH
-[INFO] Debt (approx): 15000.00 DAI
-[INFO] Health Factor: 2.8736
+[INFO] GhostBuffer: 0xF0B91CF28218fd5E5AC89eCc42E24476dba98e97
+[INFO] Buffer: 1248.46 DAI
+[INFO] Collateral: 10.0000 ETH
+[INFO] Debt (approx): 10000.00 DAI
+[INFO] --------------------------------
+[INFO] Price (ETH/DAI): $2500.00
+[INFO] Health Factor: 1.7241
+[INFO] Liquidation Price: ~$1450.00
 ```
 
-### Crash Price to $800 and Execute Rescue
+### Price Crash and Automated Rescue
 ```bash
-npx hardhat oracle update --price 800 --scenario scenarios/final-b.json --network localnet
-npx hardhat gbufr execute --loan loan_b --actor bob_b --scenario scenarios/final-b.json --network localnet
+npx hardhat oracle update --price 1200 --scenario scenarios/simulation-docs.json --network localnet
+npx hardhat gbufr execute --loan loan_B --actor bob --scenario scenarios/simulation-docs.json --network localnet
 ```
 **Output:**
 ```text
-[INFO] Updating price to: 800.00 (Manual)
-[SUCCESS] Oracle price updated successfully!
-
-[INFO] Bot bob_b triggers protection for loan 'loan_b'...
+[INFO] Bot bob triggers protection for loan 'loan_B'...
+[INFO] Initializing wallet for bob...
+[INFO] Wallet for bob is 0xDD92Dbf4bE3D20317c935971bE80005403164bA7
+[INFO] Wallet ETH balance: 79.997456258979650072 ETH
+[INFO] Attaching protection at 0xF0B91CF28218fd5E5AC89eCc42E24476dba98e97...
+[INFO] Buffer status: 0.0 / 1248.458946330237527738 DAI used
 [INFO] Calling protect()...
-[INFO] Tx hash: 0xa77fef48f7fcd5c40aa3f44011c7a8c0821556d0789bef1099c08b25901d7b3b
-[INFO] >>> INJECTED: 1872.688419495356291607 DAI into Vault
-[SUCCESS] Rescued: 0.919540229885057471 -> 1.050718066962011105
-[SUCCESS] Protection routine completed for loan 'loan_b'!
+[INFO] Tx hash: 0xdb49bb5df42bd6e33c70998af088c29ac503a9ac158d9efe7249b2e71dd77c80
+[INFO] >>> INJECTED: 1248.458946330237527738 DAI into Vault
+[SUCCESS] Rescued: 0.827586206896551724 -> 0.945646260265809995
+[INFO] Amount injected: 1248.458946330237527738 DAI
+[SUCCESS] Protection routine completed for loan 'loan_B'!
 ```
 
-### Post-Rescue Results
+### Final Introspect (Debt Decreased)
 ```bash
-npx hardhat gbufr introspect --loan loan_b --scenario scenarios/final-b.json --network localnet
+npx hardhat gbufr introspect --loan loan_B --scenario scenarios/simulation-docs.json --network localnet
 ```
 **Output:**
 ```text
+[INFO] --- Loan Introspect: loan_B (CDP: 32061) ---
+[INFO] Status: 🛡️ PROTECTED
+[INFO] GhostBuffer: 0xF0B91CF28218fd5E5AC89eCc42E24476dba98e97
 [INFO] Buffer: 0.00 DAI
-[INFO] Debt (approx): 13127.31 DAI
-[INFO] Health Factor: 1.0507
+[INFO] Collateral: 10.0000 ETH
+[INFO] Debt (approx): 8751.54 DAI
+[INFO] --------------------------------
+[INFO] Price (ETH/DAI): $1200.00
+[INFO] Health Factor: 0.9456
+[INFO] Liquidation Price: ~$1268.97
 ```

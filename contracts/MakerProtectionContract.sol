@@ -43,8 +43,9 @@ contract MakerProtectionContract is GhostBuffer {
         uint256 _cdpId,
         uint256 _triggerHF,
         uint256 _targetHF,
-        bool _useEthJoin
-    ) GhostBuffer(_borrower, _fillDuration, _minimumBuffer, _asset, _fundingModel, _mechanism, _strategy) payable {
+        bool _useEthJoin,
+        address _protocolTreasury
+    ) GhostBuffer(_borrower, _fillDuration, _minimumBuffer, _asset, _fundingModel, _mechanism, _strategy, _protocolTreasury) payable {
         vat = IVat(_vat);
         spotter = ISpotter(_spotter);
         cdpManager = ICdpManager(_cdpManager);

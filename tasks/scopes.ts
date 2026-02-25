@@ -65,6 +65,15 @@ actorScope.task("wrap", "Wrap ETH into WETH for an actor")
 
 // --- Gbufr Scope (Public API) ---
 
+gbufrScope.task("init", "Initialize protocol infrastructure (Governance & Treasury)")
+    .addOptionalParam("basefee", "Base protocol fee in ETH", "0.01")
+    .addOptionalParam("rate", "Protocol fee rate per second", "0")
+    .addParam("scenario", "Path to scenario JSON file")
+    .setAction(async (taskArgs) => {
+        const { setupProtocol } = require("../scripts/actors/system");
+        await setupProtocol(taskArgs);
+    });
+
 gbufrScope.task("introspect", "Comprehensive health and state report of a loan")
     .addParam("loan", "Name of the loan")
     .addParam("scenario", "Path to scenario JSON file")
@@ -86,6 +95,7 @@ gbufrScope.task("fund", "Buy protection for a vault (Band Model)")
     .addParam("loan", "Loan name")
     .addOptionalParam("duration", "Protection duration in days", "30")
     .addOptionalParam("drops", "Number of price drops to survive", "3")
+    .addOptionalParam("premium", "Manual premium amount (DAI) - overrides quote")
     .addOptionalParam("pool", "Pool name", "MainPool")
     .addParam("scenario", "Path to scenario JSON file")
     .setAction(async (taskArgs) => {
@@ -101,12 +111,23 @@ gbufrScope.task("setup", "Setup a GhostBuffer for a loan (Protocol Fee paid here
     .addOptionalParam("strategy", "Protection strategy (DynamicBand, OneShot)", "DynamicBand")
     .addOptionalParam("duration", "Protection duration in seconds", "604800") // 1 week
     .addOptionalParam("minbuffer", "Minimum buffer amount in Asset", "1000")
+    .addOptionalParam("fee", "Initial protocol fee in ETH (overrides governance calc)")
     .addParam("scenario", "Path to scenario JSON file")
     .setAction(async (taskArgs) => {
         await deployProtection({
             ...taskArgs,
             minBuffer: taskArgs.minbuffer
         });
+    });
+
+gbufrScope.task("topup-fee", "Top up the protocol fee bucket of a GhostBuffer")
+    .addParam("gbufr", "GhostBuffer name")
+    .addParam("amount", "Amount of ETH to top up")
+    .addOptionalParam("actor", "Signer name")
+    .addParam("scenario", "Path to scenario JSON file")
+    .setAction(async (taskArgs) => {
+        const { topupProtocolFee } = require("../scripts/actors/bot");
+        await topupProtocolFee(taskArgs);
     });
 
 gbufrScope.task("link", "Link a loan to a GhostBuffer")

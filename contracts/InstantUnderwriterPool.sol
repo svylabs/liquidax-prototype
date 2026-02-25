@@ -5,6 +5,10 @@ import "./interfaces/IVat.sol";
 import "./interfaces/ISpotter.sol";
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import "./GhostBuffer.sol";
+ 
+interface IProtocolTreasury {
+    function collectFee(address ghostBuffer, uint256 duration) external;
+}
 
 /**
  * @title InstantUnderwriterPool
@@ -22,6 +26,7 @@ contract InstantUnderwriterPool is ReentrancyGuard {
     mapping(address => uint256) public shares;
     uint256 public deployedFunds;
     mapping(address => uint256) public bufferBalances;
+    address public protocolTreasury;
 
     // --- Pricing Parameters ---
     struct PricingParams {
@@ -89,17 +94,25 @@ contract InstantUnderwriterPool is ReentrancyGuard {
         uint256 _durationRate,
         uint256 _poolAPR,
         uint256 _optimalUtilization,
-        uint256 _surgeAPR
+        uint256 _surgeAPR,
+        address _protocolTreasury
     ) external {
         require(msg.sender == manager, "Only manager");
         pricingParams = PricingParams(_baseRate, _durationRate, _poolAPR, _optimalUtilization, _surgeAPR);
+        protocolTreasury = _protocolTreasury;
         emit PricingParamsUpdated(_baseRate, _durationRate, _poolAPR);
     }
 
     // --- Instant Liquidity Offer ---
-    function requestLiquidity(uint256 collateral, uint256 duration, address buffer) external nonReentrant {
+    function requestLiquidity(uint256 collateral, uint256 duration, address buffer) external {
         require(collateral > 0 && duration > 0, "Invalid params");
         require(buffer != address(0), "Invalid buffer");
+
+        // 0. Collect protocol fee from GhostBuffer
+        if (protocolTreasury != address(0)) {
+            IProtocolTreasury(protocolTreasury).collectFee(buffer, duration);
+        }
+
         uint256 premium = getPrice(collateral, duration);
         
         // Premium is paid in Asset (e.g. DAI/WETH)
