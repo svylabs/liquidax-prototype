@@ -4,15 +4,25 @@ This log documents the **literal terminal outputs** for the verification of the 
 
 ## 1. Setup Actors and Pool
 
+### Initialize Protocol
+```bash
+npx hardhat gbufr init --basefee 0.01 --rate 0.0000001 --scenario scenarios/simulation-docs.json --network localnet
+```
+
 ### Actors Setup
 ```bash
 npx hardhat actor create --name alice --role borrower --funding 100 --scenario scenarios/simulation-docs.json --network localnet
 npx hardhat actor create --name bob --role bot --funding 100 --scenario scenarios/simulation-docs.json --network localnet
 ```
 
-### Bob deploys 'DaiPool' (DAI)
+### Underwriter Funding (Bob gets DAI for the pool)
 ```bash
 npx hardhat oracle update --price 2500 --scenario scenarios/simulation-docs.json --network localnet
+npx hardhat loan open --name bob_loan --actor bob --eth 20 --dai 20000 --scenario scenarios/simulation-docs.json --network localnet
+```
+
+### Bob deploys 'DaiPool' (DAI)
+```bash
 npx hardhat pool deploy --name DaiPool --actor bob --asset DAI --scenario scenarios/simulation-docs.json --network localnet
 npx hardhat pool stake --name DaiPool --amount 5000 --actor bob --scenario scenarios/simulation-docs.json --network localnet
 ```
