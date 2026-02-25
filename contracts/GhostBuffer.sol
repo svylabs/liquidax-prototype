@@ -4,6 +4,10 @@ pragma solidity ^0.8.20;
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
+interface IProtocolTreasuryForBuffer {
+    function payoutBounty(address bot) external;
+}
+
 /**
  * @title GhostBuffer
  * @dev A liquidation protection buffer that can be funded by multiple underwriters.
@@ -74,7 +78,6 @@ contract GhostBuffer is ReentrancyGuard {
         strategy = _strategy;
         
         protocolTreasury = _protocolTreasury;
-        protocolFeeAmount = msg.value;
         targetAmount = _minimumBuffer;
     }
 
@@ -88,14 +91,15 @@ contract GhostBuffer is ReentrancyGuard {
     /**
      * @dev Allows the treasury to collect the protocol fee.
      */
-    function payProtocolFee(uint256 amount) external {
-        emit DebugPay(msg.sender, protocolTreasury, amount, protocolFeeAmount);
-        require(msg.sender == protocolTreasury, "Only treasury");
-        require(protocolFeeAmount >= amount, "Insufficient fee balance");
-        protocolFeeAmount -= amount;
-        protocolFeePaid = true;
-        (bool success, ) = msg.sender.call{value: amount}("");
-        require(success, "Fee transfer failed");
+    function triggerBounty() internal {
+        if (protocolTreasury != address(0)) {
+            try IProtocolTreasuryForBuffer(protocolTreasury).payoutBounty(msg.sender) {
+                // Success
+            } catch {
+                // Ignore failure to avoid blocking protection
+                emit DebugPay(address(this), protocolTreasury, 0, 0); 
+            }
+        }
     }
 
     /**

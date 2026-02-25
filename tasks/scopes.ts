@@ -91,10 +91,10 @@ gbufrScope.task("quote", "Get a quote for protection (Band Model)")
         await getQuote(taskArgs);
     });
 
-gbufrScope.task("fund", "Buy protection for a vault (Band Model or One-Shot)")
+gbufrScope.task("fund", "Buy protection and fund the Bot Gastank (Premium + Lease Fee)")
     .addParam("loan", "Loan name")
     .addOptionalParam("duration", "Protection duration in days", "30")
-    .addOptionalParam("drops", "Number of price drops to survive", "3")
+    .addOptionalParam("drops", "Number of price drops to survive (Bot Bounties)", "3")
     .addOptionalParam("amount", "Fixed buffer amount to fund (Asset)")
     .addOptionalParam("targethf", "Target Health Factor to reach with this funding")
     .addOptionalParam("premium", "Manual premium amount (DAI) - overrides quote")
@@ -104,7 +104,7 @@ gbufrScope.task("fund", "Buy protection for a vault (Band Model or One-Shot)")
         await buyProtection(taskArgs);
     });
 
-gbufrScope.task("setup", "Setup a GhostBuffer for a loan (Protocol Fee paid here)")
+gbufrScope.task("setup", "Deploy a clean GhostBuffer for a loan (No initial fee)")
     .addParam("name", "Name of the GhostBuffer")
     .addParam("loan", "Loan name")
     .addOptionalParam("actor", "Bot signer name (optional)")

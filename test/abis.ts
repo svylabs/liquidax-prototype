@@ -51,6 +51,7 @@ export const ICDP_MANAGER_ABI = [
   "function ilks(uint256) view returns (bytes32)",
   "function urns(uint256) view returns (address)",
   "function owns(uint256) view returns (address)",
+  "function give(uint256,address) external",
 ];
 
 export const ISPOTTER_ABI = [

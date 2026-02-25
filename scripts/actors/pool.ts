@@ -34,16 +34,14 @@ export async function deployPool(params: PoolArgs & { asset?: string, treasury?:
     await pool.waitForDeployment();
     const poolAddr = await pool.getAddress();
 
-    // Set sane pricing params: 0.01 ETH base, 0 duration, 15% APR, 80% optimal, 30% surge
-    const baseRate = ethers.parseEther("0.01");
-    const durationRate = 0n;
+    // Set sane pricing params: 15% APR, 80% optimal, 30% surge
     const poolAPR = 1500n;
     const optimalUtilization = 8000n;
     const surgeAPR = 30000n;
 
     const protocolTreasury = treasuryAddr || (scenario.system && scenario.system.treasury) || ethers.ZeroAddress;
 
-    await pool.setPricingParams(baseRate, durationRate, poolAPR, optimalUtilization, surgeAPR, protocolTreasury);
+    await pool.setPricingParams(poolAPR, optimalUtilization, surgeAPR, protocolTreasury);
 
     log.success(`InstantUnderwriterPool '${poolName}' deployed at: ${poolAddr}`);
 
@@ -123,19 +121,23 @@ export async function buyProtectionFromPool(params: PoolArgs) {
 
     const amountWei = ethers.parseEther(amount);
     const durSec = Number(duration);
+    const drops = 3n; // Default for simulation
 
-    const price = await pool.getPrice(amountWei, durSec);
+    const [protocolFee, price] = await pool.getPrice(amountWei, durSec);
     const assetAddr = await pool.asset();
     const dai = await ethers.getContractAt(IERC20_ABI, assetAddr, wallet);
 
     const symbol = await dai.symbol();
-    log.info(`Price (Underwriter Premium) for ${amount} buffer over ${duration}s is ${ethers.formatEther(price)} ${symbol}`);
+    log.info(`Underwriter Premium: ${ethers.formatEther(price)} ${symbol}, Protocol Fee: ${ethers.formatEther(protocolFee)} ETH`);
 
     log.info(`${actorName} purchasing protection from pool '${poolName}'...`);
     log.info(`Approving ${ethers.formatEther(price)} for premium...`);
     await (await dai.approve(poolAddr, price)).wait();
 
-    const tx = await pool.requestLiquidity(amountWei, durSec, bufferAddr);
+    log.info(`Pushing lease fee: ${ethers.formatEther(protocolFee)} ETH`);
+    const tx = await pool.requestLiquidity(amountWei, durSec, drops, bufferAddr, {
+        value: protocolFee
+    });
     await tx.wait();
 
     log.success(`Protection purchased from '${poolName}' and GhostBuffer funded!`);

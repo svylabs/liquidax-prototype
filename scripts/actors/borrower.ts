@@ -203,20 +203,27 @@ export async function protectVault(params: ProtectVaultArgs) {
 
     const userAddr = await signerWallet.getAddress();
 
-    const registry = await ethers.getContractAt(IPROXY_REGISTRY_ABI, PROXY_REGISTRY, signerWallet);
-    let proxyAddr = await registry.proxies(userAddr);
-    if (proxyAddr === ethers.ZeroAddress) throw new Error("DSProxy not found for borrower");
+    const cdpManager = await ethers.getContractAt(ICDP_MANAGER_ABI, CDP_MANAGER, signerWallet);
+    const currentOwner = await cdpManager.owns(cdpId);
 
-    const proxy = await ethers.getContractAt(IDS_PROXY_ABI, proxyAddr, signerWallet);
-    const proxyActions = await ethers.getContractAt(IPROXY_ACTIONS_ABI, PROXY_ACTIONS, signerWallet);
+    let tx;
+    if (currentOwner.toLowerCase() === userAddr.toLowerCase()) {
+        log.info(`Raw address ${userAddr} owns the vault. Giving directly...`);
+        tx = await cdpManager.give(cdpId, protectionAddr);
+    } else {
+        const registry = await ethers.getContractAt(IPROXY_REGISTRY_ABI, PROXY_REGISTRY, signerWallet);
+        let proxyAddr = await registry.proxies(userAddr);
+        if (proxyAddr === ethers.ZeroAddress) throw new Error("DSProxy not found for borrower");
 
-    log.info(`Transferring Vault ${cdpId} (Loan: ${loanName}) to ProtectionContract ${protectionAddr}...`);
-    log.info(`DEBUG: give(${CDP_MANAGER}, ${cdpId}, ${protectionAddr})`);
+        const proxy = await ethers.getContractAt(IDS_PROXY_ABI, proxyAddr, signerWallet);
+        const proxyActions = await ethers.getContractAt(IPROXY_ACTIONS_ABI, PROXY_ACTIONS, signerWallet);
 
-    const giveCalldata = proxyActions.interface.encodeFunctionData("give", [CDP_MANAGER, cdpId, protectionAddr]);
-    const tx = await proxy.execute(PROXY_ACTIONS, giveCalldata, {
-        gasLimit: 500_000
-    });
+        log.info(`Transferring Vault ${cdpId} (Loan: ${loanName}) to ProtectionContract ${protectionAddr} via Proxy...`);
+        const giveCalldata = proxyActions.interface.encodeFunctionData("give", [CDP_MANAGER, cdpId, protectionAddr]);
+        tx = await proxy.execute(PROXY_ACTIONS, giveCalldata, {
+            gasLimit: 500_000
+        });
+    }
     await tx.wait();
 
     log.success(`Vault ${cdpId} (Loan: ${loanName}) protected! Ownership transferred to ${protectionAddr} (Gbufr: ${gbufrName})`);
@@ -324,7 +331,7 @@ export async function getQuote(params: BuyProtectionArgs) {
     const wallet = await getWallet(borrowerActor!.privateKey);
 
     const pool = await ethers.getContractAt([
-        "function getPrice(uint256,uint256) view returns (uint256)",
+        "function getPrice(uint256,uint256) view returns (uint256,uint256)",
         "function calculateSurvivalBuffer(uint256,uint256,uint256,uint256,bool) view returns (uint256)",
         "function asset() view returns (address)"
     ], poolAddr, wallet);
@@ -417,14 +424,16 @@ export async function getQuote(params: BuyProtectionArgs) {
     }
 
     const durationSec = BigInt(duration) * 86400n;
-    const premium = await pool.getPrice(bufferAmountWei, durationSec);
+    const [protocolFee, premium] = await pool.getPrice(bufferAmountWei, durationSec);
 
     log.info(`[Quote] Required Buffer: ${ethers.formatEther(bufferAmountWei)} ${symbol}`);
-    log.info(`[Quote] Estimated Premium: ${ethers.formatEther(premium)} ${symbol}`);
+    log.info(`[Quote] Underwriter Premium: ${ethers.formatEther(premium)} ${symbol}`);
+    log.info(`[Quote] Protocol Lease Fee: ${ethers.formatEther(protocolFee)} ETH`);
 
     return {
         bufferAmount: ethers.formatEther(bufferAmountWei),
         premium: ethers.formatEther(premium),
+        protocolFee: ethers.formatEther(protocolFee),
         poolAddr,
         symbol
     };
@@ -432,7 +441,7 @@ export async function getQuote(params: BuyProtectionArgs) {
 
 export async function buyProtection(params: BuyProtectionArgs) {
     const { ethers } = require("hardhat");
-    const { loan: loanName, scenario: scenarioPath, duration = "30", actor: actorName, premium: manualPremium } = params;
+    const { loan: loanName, scenario: scenarioPath, duration = "30", drops = "3", actor: actorName, premium: manualPremium } = params;
 
     const quote = await getQuote(params);
     const scenario = loadScenario(scenarioPath);
@@ -452,10 +461,7 @@ export async function buyProtection(params: BuyProtectionArgs) {
         wallet = await getWallet(borrowerActor.privateKey);
     }
 
-    const pool = await ethers.getContractAt([
-        "function requestLiquidity(uint256,uint256,address) payable returns (address)",
-        "function asset() view returns (address)"
-    ], quote.poolAddr, wallet);
+    const pool = await ethers.getContractAt("InstantUnderwriterPool", quote.poolAddr, wallet);
 
     const bufferAmountWei = ethers.parseEther(quote.bufferAmount);
     if (bufferAmountWei === 0n) {
@@ -480,10 +486,28 @@ export async function buyProtection(params: BuyProtectionArgs) {
     log.info(`Approving ${quote.premium} ${symbol} for premium...`);
     await (await asset.approve(quote.poolAddr, premiumAssetWei)).wait();
 
-    const tx = await pool.requestLiquidity(bufferAmountWei, durationSec, protectionAddr);
+    const protocolFeeWei = ethers.parseEther(quote.protocolFee);
+    const dropsCount = BigInt(drops);
+
+    log.info(`Pool Address: ${quote.poolAddr}`);
+    log.info(`Buffer: ${protectionAddr}`);
+    log.info(`Drops: ${dropsCount}`);
+    log.info(`Duration: ${durationSec}`);
+
+    const populatedTx = await pool.requestLiquidity.populateTransaction(bufferAmountWei, durationSec, dropsCount, protectionAddr, {
+        value: protocolFeeWei
+    });
+    log.info(`Encoded Data: ${populatedTx.data}`);
+
+    log.info(`Buying protection: Paying ${quote.premium} ${symbol} premium + ${quote.protocolFee} ETH fee...`);
+    const tx = await wallet.sendTransaction({
+        ...populatedTx,
+        gasLimit: 3000000
+    });
     await tx.wait();
 
     log.success(`Protection funded for loan '${loanName}' via GhostBuffer ${protectionAddr}!`);
+    log.info(`Bot Gastank funded with ${drops} drops.`);
 
     const { updateNamedEntity } = require("./actor-utils");
     updateNamedEntity(scenarioPath, "loans", loanName, {

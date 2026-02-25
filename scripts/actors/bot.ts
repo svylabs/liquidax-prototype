@@ -83,33 +83,12 @@ export async function deployProtection(params: DeployProtectionArgs) {
     const assetAddr = mechanism === "CollateralInjection" ? WETH : DAI;
     const joinAddr = mechanism === "CollateralInjection" ? MCD_JOIN_ETH_A : MCD_JOIN_DAI;
 
-    // Use protocol fees from governance if available
-    let totalProtocolFee = ethers.parseEther("0.01"); // Default fallback
-
-    if (manualFee) {
-        totalProtocolFee = ethers.parseEther(manualFee);
-        log.info(`Using manual protocol fee: ${manualFee} ETH`);
-    } else if (scenario.system && scenario.system.governance) {
-        try {
-            const governance = await ethers.getContractAt("ProtocolGovernance", scenario.system.governance, botWallet);
-            totalProtocolFee = await governance.calculateFee(fillDuration);
-            log.info(`Calculated protocol fee from governance: ${ethers.formatEther(totalProtocolFee)} ETH`);
-        } catch (e) {
-            log.warn("Failed to fetch fee from governance, using default 0.01 ETH");
-        }
-    } else {
-        const baseRate = ethers.parseEther("0.01");
-        const durationFee = 0n;
-        totalProtocolFee = baseRate + durationFee;
-    }
-
     const targetHF = ethers.parseUnits(targetRatio, 18);
     const triggerHF = ethers.parseUnits("1.1", 18);
 
     const ProtectionFactory = await ethers.getContractFactory("MakerProtectionContract", botWallet);
 
     const protocolTreasury = (scenario.system && scenario.system.treasury) || ethers.ZeroAddress;
-
     const protection = await ProtectionFactory.deploy(
         borrower.address,
         fillDuration,
@@ -126,13 +105,12 @@ export async function deployProtection(params: DeployProtectionArgs) {
         triggerHF,
         targetHF,
         mechanism === "CollateralInjection", // useEthJoin
-        protocolTreasury,
-        { value: totalProtocolFee }
+        protocolTreasury
     );
     await protection.waitForDeployment();
     const protectionAddr = await protection.getAddress();
 
-    log.success(`GhostBuffer '${gbufrName}' setup at: ${protectionAddr} with Protocol Fee: ${ethers.formatEther(totalProtocolFee)} ETH`);
+    log.success(`GhostBuffer '${gbufrName}' setup at: ${protectionAddr}`);
 
     const { updateNamedEntity } = require("./actor-utils");
     updateNamedEntity(scenarioPath, "gbufrs", gbufrName, {

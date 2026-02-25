@@ -61,8 +61,10 @@ contract MakerProtectionContract is GhostBuffer {
         
         if (strategy == Strategy.OneShot || currentHF < triggerHF) {
             _executeRescue(currentHF);
+            triggerBounty(); // Reward the bot
         } else if (currentHF > EFFICIENCY_CEILING) {
             _reclaimToTarget(currentHF);
+            triggerBounty(); // Reward the bot for rebalancing
         }
     }
 
