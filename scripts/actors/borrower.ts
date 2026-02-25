@@ -295,11 +295,21 @@ interface BuyProtectionArgs {
     pool?: string; // pool name
     actor?: string; // signer
     premium?: string; // manual premium
+    amount?: string;
+    targethf?: string;
 }
 
 export async function getQuote(params: BuyProtectionArgs) {
     const { ethers } = require("hardhat");
-    const { loan: loanName, scenario: scenarioPath, duration = "30", drops = "3", pool: poolName = "MainPool" } = params;
+    const {
+        loan: loanName,
+        scenario: scenarioPath,
+        duration = "30",
+        drops = "3",
+        pool: poolName = "MainPool",
+        amount: manualAmount,
+        targethf: targetHFArg
+    } = params;
 
     const scenario = loadScenario(scenarioPath);
     const loan = scenario.parameters.loans?.[loanName];
@@ -307,16 +317,11 @@ export async function getQuote(params: BuyProtectionArgs) {
 
     const poolAddr = scenario.parameters.pools?.[poolName];
     if (!poolAddr) {
-        throw new Error(`Pool '${poolName}' address not found in scenario. Available pools: ${JSON.stringify(scenario.parameters.pools || {})}`);
+        throw new Error(`Pool '${poolName}' address not found in scenario.`);
     }
-    log.info(`[Quote] Using loan '${loanName}' (Debt: ${loan.daiBorrowed} DAI) and pool '${poolName}' at ${poolAddr}`);
 
     const borrowerActor = getActor(scenario, loan.owner);
-    if (!borrowerActor) throw new Error(`Actor ${loan.owner} not found`);
-
-    const wallet = await getWallet(borrowerActor.privateKey);
-    const vat = await ethers.getContractAt(IVAT_ABI, MCD_VAT, wallet);
-    const spotter = await ethers.getContractAt(ISPOTTER_ABI, MCD_SPOTTER, wallet);
+    const wallet = await getWallet(borrowerActor!.privateKey);
 
     const pool = await ethers.getContractAt([
         "function getPrice(uint256,uint256) view returns (uint256)",
@@ -324,33 +329,101 @@ export async function getQuote(params: BuyProtectionArgs) {
         "function asset() view returns (address)"
     ], poolAddr, wallet);
 
-    const { spot } = await vat.ilks(ILK_ETH_A);
-    const par = await spotter.par();
-    const { mat } = await spotter.ilks(ILK_ETH_A);
-    const currentPriceRay = (BigInt(spot) * BigInt(mat)) / BigInt(par);
-
-    const debtWei = ethers.parseEther(String(loan.daiBorrowed || "1000"));
-    const ltv = 8000;
-
-    // Determine mechanism
-    const gbufrName = loan.gbufrName;
-    const gbufr = scenario.parameters.gbufrs?.[gbufrName];
-    const isInjection = gbufr ? (gbufr.mechanism === "CollateralInjection") : false;
-
-    log.info(`[Quote] Calculating survival buffer for ${drops} drops using ${isInjection ? "CollateralInjection" : "RepayDebt"} mechanism...`);
-    const bufferAmount = await pool.calculateSurvivalBuffer(debtWei, currentPriceRay, ltv, Number(drops), isInjection);
-
-    const durationSec = Number(duration) * 86400;
-    const premium = await pool.getPrice(bufferAmount, durationSec);
     const assetAddr = await pool.asset();
     const asset = await ethers.getContractAt(IERC20_ABI, assetAddr, wallet);
     const symbol = await asset.symbol();
 
-    log.info(`[Quote] Required Buffer: ${ethers.formatEther(bufferAmount)} ${symbol}`);
+    let bufferAmountWei: bigint;
+
+    if (manualAmount) {
+        bufferAmountWei = ethers.parseEther(manualAmount);
+        log.info(`[Quote] Using manual buffer amount: ${manualAmount} ${symbol}`);
+    } else if (targetHFArg) {
+        const targetHF = ethers.parseEther(targetHFArg);
+        log.info(`[Quote] Calculating buffer needed to reach ${targetHFArg} HF...`);
+
+        const protectionAddr = loan.protectionAddr;
+        const protection = await ethers.getContractAt([
+            "function getHealthFactor() view returns (uint256)",
+            "function vat() view returns (address)",
+            "function cdpManager() view returns (address)",
+            "function spotter() view returns (address)",
+            "function cdpId() view returns (uint256)",
+            "function getCurrentPrice(bytes32) view returns (uint256)"
+        ], protectionAddr);
+
+        const vat = await ethers.getContractAt(IVAT_ABI, await (protection as any).vat(), wallet);
+        const manager = await ethers.getContractAt(ICDP_MANAGER_ABI, await (protection as any).cdpManager(), wallet);
+        const spotter = await ethers.getContractAt(ISPOTTER_ABI, await (protection as any).spotter(), wallet);
+        const cdpId = await (protection as any).cdpId();
+        const ilk = await manager.ilks(cdpId);
+        const urn = await manager.urns(cdpId);
+        const [ink, art] = await vat.urns(ilk, urn);
+        const [, rate] = await vat.ilks(ilk);
+        const [, mat] = await spotter.ilks(ilk);
+        const priceRay = await (protection as any).getCurrentPrice(ilk);
+
+        const totalCollateralValueRAD = BigInt(ink) * BigInt(priceRay);
+        const totalDebtValueRAD = BigInt(art) * BigInt(rate);
+
+        const gbufrName = loan.gbufrName;
+        const gbufr = scenario.parameters.gbufrs?.[gbufrName];
+        const isInjection = gbufr ? (gbufr.mechanism === "CollateralInjection") : false;
+
+        if (isInjection) {
+            // targetHF = (Ink + dInk) * Price / (Debt * Mat)
+            // dInk = (targetHF * Debt * Mat / Price) - Ink
+            const targetColValueRAD = (BigInt(targetHF) * (BigInt(totalDebtValueRAD) * BigInt(mat) / (10n ** 27n))) / (10n ** 18n);
+            if (targetColValueRAD > BigInt(totalCollateralValueRAD)) {
+                const deficitRAD = targetColValueRAD - BigInt(totalCollateralValueRAD);
+                bufferAmountWei = deficitRAD / BigInt(priceRay);
+            } else {
+                bufferAmountWei = 0n;
+            }
+        } else {
+            // targetHF = Ink * Price / ((Debt - dDebt) * Mat)
+            // Debt - dDebt = Ink * Price / (targetHF * Mat)
+            // dDebt = Debt - (Ink * Price / (targetHF * Mat))
+            const targetDebtValueRAD = (BigInt(totalCollateralValueRAD) * (10n ** 18n)) / (BigInt(targetHF) * BigInt(mat) / (10n ** 27n));
+            if (BigInt(totalDebtValueRAD) > targetDebtValueRAD) {
+                const daiToRepayRAD = BigInt(totalDebtValueRAD) - targetDebtValueRAD;
+                bufferAmountWei = (daiToRepayRAD * (10n ** 27n) + BigInt(rate) - 1n) / BigInt(rate); // Ceiling division for repayment amount in DAI
+            } else {
+                bufferAmountWei = 0n;
+            }
+        }
+        log.info(`[Quote] Required for HF ${targetHFArg}: ${ethers.formatEther(bufferAmountWei)} ${symbol}`);
+    } else {
+        // Fallback to drops model
+        const vat = await ethers.getContractAt(IVAT_ABI, MCD_VAT, wallet);
+        const spotter = await ethers.getContractAt(ISPOTTER_ABI, MCD_SPOTTER, wallet);
+        const { spot } = await vat.ilks(ILK_ETH_A);
+        const par = await spotter.par();
+        const { mat } = await spotter.ilks(ILK_ETH_A);
+        const currentPriceRay = (BigInt(spot) * BigInt(mat)) / BigInt(par);
+        const debtWei = ethers.parseEther(String(loan.daiBorrowed || "1000"));
+        const ltv = 8000n; // Use BigInt
+
+        const gbufrName = loan.gbufrName;
+        const gbufr = scenario.parameters.gbufrs?.[gbufrName];
+        const isInjection = gbufr ? (gbufr.mechanism === "CollateralInjection") : false;
+
+        log.info(`[Quote] Calculating survival buffer for ${drops} drops...`);
+        bufferAmountWei = await pool.calculateSurvivalBuffer(debtWei, currentPriceRay, ltv, BigInt(drops), isInjection);
+    }
+
+    if (bufferAmountWei === 0n) {
+        log.warn("[Quote] Calculated buffer is ZERO. Already at or above target!");
+    }
+
+    const durationSec = BigInt(duration) * 86400n;
+    const premium = await pool.getPrice(bufferAmountWei, durationSec);
+
+    log.info(`[Quote] Required Buffer: ${ethers.formatEther(bufferAmountWei)} ${symbol}`);
     log.info(`[Quote] Estimated Premium: ${ethers.formatEther(premium)} ${symbol}`);
 
     return {
-        bufferAmount: ethers.formatEther(bufferAmount),
+        bufferAmount: ethers.formatEther(bufferAmountWei),
         premium: ethers.formatEther(premium),
         poolAddr,
         symbol
@@ -359,7 +432,7 @@ export async function getQuote(params: BuyProtectionArgs) {
 
 export async function buyProtection(params: BuyProtectionArgs) {
     const { ethers } = require("hardhat");
-    const { loan: loanName, scenario: scenarioPath, duration = "30", drops = "3", pool: poolName = "MainPool", actor: actorName, premium: manualPremium } = params;
+    const { loan: loanName, scenario: scenarioPath, duration = "30", actor: actorName, premium: manualPremium } = params;
 
     const quote = await getQuote(params);
     const scenario = loadScenario(scenarioPath);
@@ -385,12 +458,16 @@ export async function buyProtection(params: BuyProtectionArgs) {
     ], quote.poolAddr, wallet);
 
     const bufferAmountWei = ethers.parseEther(quote.bufferAmount);
+    if (bufferAmountWei === 0n) {
+        log.warn(`[Skip] Buffer amount is ZERO for loan '${loanName}'. No protection needed.`);
+        return;
+    }
     let premiumAssetWei = ethers.parseEther(quote.premium);
     if (manualPremium) {
         premiumAssetWei = ethers.parseEther(manualPremium);
         log.info(`Using manual premium: ${manualPremium} DAI`);
     }
-    const durationSec = Number(duration) * 86400;
+    const durationSec = BigInt(duration) * 86400n;
 
     log.info(`Buying protection for loan '${loanName}' from Pool ${quote.poolAddr}...`);
     const protectionAddr = loan.protectionAddr;

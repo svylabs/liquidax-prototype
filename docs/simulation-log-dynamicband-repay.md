@@ -1,86 +1,52 @@
-# Simulation Log: Dynamic Band Strategy (Model B)
+# Simulation Log: Model B (Dynamic Band x Repay Debt)
 
-This log documents the **literal terminal outputs** for the verification of the **Dynamic Band** strategy with the **RepayDebt** mechanism using **DAI**, funded via the automated **gbufr fund** command.
+This log captures the verbatim terminal output for Model B, demonstrating the **Dynamic Band** strategy using the **Repay Debt** mechanism.
 
-## 1. Setup Actors and Pool
+## Scenario Setup
 
-### Initialize Protocol
+### Initialization and Actor Creation
 ```bash
+rm scenarios/simulation-docs.json
+echo '{"name": "Documentation Verification", "actors": [], "system": {}, "parameters": {}}' > scenarios/simulation-docs.json
 npx hardhat gbufr init --basefee 0.01 --rate 0.0000001 --scenario scenarios/simulation-docs.json --network localnet
-```
-
-### Actors Setup
-```bash
 npx hardhat actor create --name alice --role borrower --funding 100 --scenario scenarios/simulation-docs.json --network localnet
 npx hardhat actor create --name bob --role bot --funding 100 --scenario scenarios/simulation-docs.json --network localnet
 ```
 
-### Underwriter Funding (Bob gets DAI for the pool)
+### Initial Market State
 ```bash
 npx hardhat oracle update --price 2500 --scenario scenarios/simulation-docs.json --network localnet
-npx hardhat loan open --name bob_loan --actor bob --eth 20 --dai 20000 --scenario scenarios/simulation-docs.json --network localnet
 ```
 
-### Bob deploys 'DaiPool' (DAI)
+### Underwriter Liquidity Provision
 ```bash
+npx hardhat loan open --name bob_loan --actor bob --eth 20 --dai 20000 --scenario scenarios/simulation-docs.json --network localnet
 npx hardhat pool deploy --name DaiPool --actor bob --asset DAI --scenario scenarios/simulation-docs.json --network localnet
 npx hardhat pool stake --name DaiPool --amount 10000 --actor bob --scenario scenarios/simulation-docs.json --network localnet
 ```
 
-## 2. Dynamic Band Protection Activation
-
-### Alice opens loan 'loan_B' (10 ETH / 10,000 DAI)
+### Borrower Vault and Protection Setup
 ```bash
 npx hardhat loan open --name loan_B --actor alice --eth 10 --dai 10000 --scenario scenarios/simulation-docs.json --network localnet
-```
-
-### Setup Dynamic Band Protection
-```bash
 npx hardhat gbufr setup --name gbufr_B --loan loan_B --mechanism RepayDebt --strategy DynamicBand --duration 2592000 --scenario scenarios/simulation-docs.json --network localnet
 npx hardhat gbufr link --loan loan_B --gbufr gbufr_B --actor alice --scenario scenarios/simulation-docs.json --network localnet
 ```
-**Output:**
-```text
-[INFO] Deploying GhostBuffer for borrower alice (CDP: 32061)...
-[INFO] Calculated protocol fee from governance: 0.2692 ETH
-[SUCCESS] GhostBuffer 'gbufr_B' setup at: 0xF0B91CF28218fd5E5AC89eCc42E24476dba98e97 with Protocol Fee: 0.2692 ETH
 
-[INFO] Transferring Vault 32061 (Loan: loan_B) to ProtectionContract 0xF0B91CF28218fd5E5AC89eCc42E24476dba98e97...
-[INFO] DEBUG: give(0x5ef30b9986345249bc32d8928b7ee64de9435e39, 32061, 0xF0B91CF28218fd5E5AC89eCc42E24476dba98e97)
-[SUCCESS] Vault 32061 (Loan: loan_B) protected!
-```
-
-### Fund Buffer (3 Drops via gbufr fund)
+### Funding the Protection (3 Drops)
 ```bash
 npx hardhat gbufr fund --loan loan_B --pool DaiPool --drops 3 --duration 30 --scenario scenarios/simulation-docs.json --network localnet
 ```
 **Output:**
 ```text
+[INFO] [Quote] Calculating survival buffer for 3 drops...
 [INFO] [Quote] Required Buffer: 1248.458946330237527738 DAI
 [INFO] [Quote] Estimated Premium: 15.391959612290599657 DAI
-[INFO] Buying protection for loan 'loan_B' from Pool 0x623cEdFa1b6F9661a6F36E03841E1d7168B65E37...
-[SUCCESS] Protection funded for loan 'loan_B' via GhostBuffer 0xF0B91CF28218fd5E5AC89eCc42E24476dba98e97!
+[INFO] Buying protection for loan 'loan_B' from Pool 0xFD188dF7b3846a35bAe5dbA6FF5849431c816518...
+[INFO] Approving 15.391959612290599657 DAI for premium...
+[SUCCESS] Protection funded for loan 'loan_B' via GhostBuffer 0xA82560aeaC1d6c8ae04b40b414bF3aA2924836f2!
 ```
 
-## 3. Market Stress and Band Rescue
-
-### Initial Introspect (DAI in Buffer)
-```bash
-npx hardhat gbufr introspect --loan loan_B --scenario scenarios/simulation-docs.json --network localnet
-```
-**Output:**
-```text
-[INFO] --- Loan Introspect: loan_B (CDP: 32061) ---
-[INFO] Status: 🛡️ PROTECTED
-[INFO] GhostBuffer: 0xF0B91CF28218fd5E5AC89eCc42E24476dba98e97
-[INFO] Buffer: 1248.46 DAI
-[INFO] Collateral: 10.0000 ETH
-[INFO] Debt (approx): 10000.00 DAI
-[INFO] --------------------------------
-[INFO] Price (ETH/DAI): $2500.00
-[INFO] Health Factor: 1.7241
-[INFO] Liquidation Price: ~$1450.00
-```
+## Market Stress and Mitigation
 
 ### Price Crash and Automated Rescue
 ```bash
@@ -90,26 +56,32 @@ npx hardhat gbufr execute --loan loan_B --actor bob --scenario scenarios/simulat
 **Output:**
 ```text
 [INFO] Bot bob triggers protection for loan 'loan_B'...
+[INFO] Initializing wallet for bob...
+[INFO] Wallet for bob is 0x9269CE8cad488CC5D8e3A3616F05e1410a5575f8
+[INFO] Attaching protection at 0xA82560aeaC1d6c8ae04b40b414bF3aA2924836f2...
+[INFO] Buffer status: 0.0 / 1248.458946330237527738 DAI used
 [INFO] Calling protect()...
+[INFO] Tx hash: 0x85741faaab7b3e147c5a263a2ef937a815bb0a2f35aa33e934ce636c54890a54
 [INFO] >>> INJECTED: 1248.458946330237527738 DAI into Vault
-[SUCCESS] Rescued: 0.8275 -> 0.9456
+[SUCCESS] Rescued: 1.034482758620689655 -> 1.182057825332262493
+[INFO] Amount injected: 1248.458946330237527738 DAI
 [SUCCESS] Protection routine completed for loan 'loan_B'!
 ```
 
-### Final Introspect (Debt Decreased)
+### Final Loan State Introspection
 ```bash
 npx hardhat gbufr introspect --loan loan_B --scenario scenarios/simulation-docs.json --network localnet
 ```
 **Output:**
 ```text
-[INFO] --- Loan Introspect: loan_B (CDP: 32061) ---
+[INFO] --- Loan Introspect: loan_B (CDP: 32074) ---
 [INFO] Status: 🛡️ PROTECTED
-[INFO] GhostBuffer: 0xF0B91CF28218fd5E5AC89eCc42E24476dba98e97
+[INFO] GhostBuffer: 0xA82560aeaC1d6c8ae04b40b414bF3aA2924836f2
 [INFO] Buffer: 0.00 DAI
 [INFO] Collateral: 10.0000 ETH
 [INFO] Debt (approx): 8751.54 DAI
 [INFO] --------------------------------
-[INFO] Price (ETH/DAI): $1200.00
-[INFO] Health Factor: 0.9456
+[INFO] Price (ETH/DAI): $1500.00
+[INFO] Health Factor: 1.1821
 [INFO] Liquidation Price: ~$1268.97
 ```

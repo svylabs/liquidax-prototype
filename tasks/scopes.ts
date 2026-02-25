@@ -91,10 +91,12 @@ gbufrScope.task("quote", "Get a quote for protection (Band Model)")
         await getQuote(taskArgs);
     });
 
-gbufrScope.task("fund", "Buy protection for a vault (Band Model)")
+gbufrScope.task("fund", "Buy protection for a vault (Band Model or One-Shot)")
     .addParam("loan", "Loan name")
     .addOptionalParam("duration", "Protection duration in days", "30")
     .addOptionalParam("drops", "Number of price drops to survive", "3")
+    .addOptionalParam("amount", "Fixed buffer amount to fund (Asset)")
+    .addOptionalParam("targethf", "Target Health Factor to reach with this funding")
     .addOptionalParam("premium", "Manual premium amount (DAI) - overrides quote")
     .addOptionalParam("pool", "Pool name", "MainPool")
     .addParam("scenario", "Path to scenario JSON file")
