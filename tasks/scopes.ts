@@ -85,6 +85,8 @@ gbufrScope.task("quote", "Get a quote for protection (Band Model)")
     .addParam("loan", "Loan name")
     .addOptionalParam("duration", "Protection duration in days", "30")
     .addOptionalParam("drops", "Number of price drops to survive", "3")
+    .addOptionalParam("amount", "Fixed buffer amount to quote (Asset)")
+    .addOptionalParam("targethf", "Target Health Factor to reach with this funding")
     .addOptionalParam("pool", "Pool name", "MainPool") // Default to MainPool if not specified
     .addParam("scenario", "Path to scenario JSON file")
     .setAction(async (taskArgs) => {
