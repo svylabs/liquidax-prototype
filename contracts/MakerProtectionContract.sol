@@ -59,14 +59,11 @@ contract MakerProtectionContract is GhostBuffer {
         useEthJoin = _useEthJoin;
     }
 
-    function test() external pure {
-        revert("TEST_HIT");
-    }
 
     function protect() external {
         uint256 currentHF = getHealthFactor();
         
-        if (strategy == Strategy.OneShot || currentHF < triggerHF) {
+        if (currentHF < triggerHF) {
             _executeRescue(currentHF);
             triggerBounty(); 
         } else if (currentHF > EFFICIENCY_CEILING) {
@@ -91,7 +88,7 @@ contract MakerProtectionContract is GhostBuffer {
     function _executeRescue(uint256 currentHF) internal {
         if (strategy == Strategy.OneShot) {
             uint256 amount = totalBuffer - totalUsed;
-            require(amount > 0, "AMT_0");
+            if (amount == 0) return;
             if (mechanism == Mechanism.CollateralInjection) {
                 _applyCollateral(amount);
             } else {
@@ -185,21 +182,15 @@ contract MakerProtectionContract is GhostBuffer {
     }
 
     function _applyRepayment(uint256 amount) internal {
-        console.log("Repayment: amount", amount);
         _pullFunds(amount);
-        console.log("Repayment: funds pulled");
         address urn = cdpManager.urns(cdpId);
         bytes32 ilk = cdpManager.ilks(cdpId);
         (, uint256 rate, , , ) = vat.ilks(ilk);
         uint256 dart = (amount * 1e27) / rate;
-        console.log("Repayment: dart", dart);
         
         asset.approve(address(daiJoin), amount);
-        console.log("Repayment: approved");
         daiJoin.join(urn, amount);
-        console.log("Repayment: joined");
         cdpManager.frob(cdpId, 0, -int256(dart));
-        console.log("Repayment: frobbed");
         emit Injected(amount);
     }
 
