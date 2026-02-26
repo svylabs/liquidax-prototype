@@ -220,8 +220,10 @@ export async function protectVault(params: ProtectVaultArgs) {
 
         log.info(`Transferring Vault ${cdpId} (Loan: ${loanName}) to ProtectionContract ${protectionAddr} via Proxy...`);
         const giveCalldata = proxyActions.interface.encodeFunctionData("give", [CDP_MANAGER, cdpId, protectionAddr]);
+        log.info(`Proxy Addr: ${proxyAddr}`);
+        log.info(`Give Calldata: ${giveCalldata}`);
         tx = await proxy.execute(PROXY_ACTIONS, giveCalldata, {
-            gasLimit: 500_000
+            gasLimit: 800_000
         });
     }
     await tx.wait();

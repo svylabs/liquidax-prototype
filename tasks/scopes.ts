@@ -112,6 +112,7 @@ gbufrScope.task("setup", "Deploy a clean GhostBuffer for a loan (No initial fee)
     .addOptionalParam("mechanism", "Protection mechanism (CollateralInjection, RepayDebt)", "RepayDebt")
     .addOptionalParam("strategy", "Protection strategy (DynamicBand, OneShot)", "DynamicBand")
     .addOptionalParam("duration", "Protection duration in seconds", "604800") // 1 week
+    .addOptionalParam("ratio", "Target Health Factor ratio", "1.2")
     .addOptionalParam("minbuffer", "Minimum buffer amount in Asset", "1000")
     .addOptionalParam("fee", "Initial protocol fee in ETH (overrides governance calc)")
     .addParam("scenario", "Path to scenario JSON file")

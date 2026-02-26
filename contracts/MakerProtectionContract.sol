@@ -6,6 +6,9 @@ import "./interfaces/IVat.sol";
 import "./interfaces/ISpotter.sol";
 import "./interfaces/ICdpManager.sol";
 import "./interfaces/IDaiJoin.sol";
+import "./interfaces/IJoin.sol";
+import "./interfaces/IWETH.sol";
+import "hardhat/console.sol";
 
 /**
  * @title MakerProtectionContract
@@ -56,15 +59,19 @@ contract MakerProtectionContract is GhostBuffer {
         useEthJoin = _useEthJoin;
     }
 
-    function protect() external nonReentrant {
+    function test() external pure {
+        revert("TEST_HIT");
+    }
+
+    function protect() external {
         uint256 currentHF = getHealthFactor();
         
         if (strategy == Strategy.OneShot || currentHF < triggerHF) {
             _executeRescue(currentHF);
-            triggerBounty(); // Reward the bot
+            triggerBounty(); 
         } else if (currentHF > EFFICIENCY_CEILING) {
             _reclaimToTarget(currentHF);
-            triggerBounty(); // Reward the bot for rebalancing
+            triggerBounty(); 
         }
     }
 
@@ -84,12 +91,25 @@ contract MakerProtectionContract is GhostBuffer {
     function _executeRescue(uint256 currentHF) internal {
         if (strategy == Strategy.OneShot) {
             uint256 amount = totalBuffer - totalUsed;
-            if (amount == 0) return;
-            
+            require(amount > 0, "AMT_0");
             if (mechanism == Mechanism.CollateralInjection) {
                 _applyCollateral(amount);
             } else {
-                _applyRepayment(amount);
+                // For RepayDebt, cap by the actual debt to avoid frob revert
+                bytes32 ilk = cdpManager.ilks(cdpId);
+                address urn = cdpManager.urns(cdpId);
+                (, uint256 art) = vat.urns(ilk, urn);
+                (, uint256 rate, , , ) = vat.ilks(ilk);
+                
+                uint256 dart = (amount * 1e27) / rate;
+                if (dart > art) {
+                    dart = art;
+                    amount = (dart * rate + 1e27 - 1) / 1e27; 
+                }
+                
+                if (amount > 0) {
+                    _applyRepayment(amount);
+                }
             }
             emit RescueExecuted(currentHF, getHealthFactor(), amount);
         } else {
@@ -137,22 +157,23 @@ contract MakerProtectionContract is GhostBuffer {
     function _injectCollateralToTarget(uint256 currentHF) internal {
         bytes32 ilk = cdpManager.ilks(cdpId);
         address urn = cdpManager.urns(cdpId);
-        (, uint256 art) = vat.urns(ilk, urn);
+        
+        (uint256 ink, uint256 art) = vat.urns(ilk, urn);
         (, uint256 rate, , , ) = vat.ilks(ilk);
         (, uint256 mat) = spotter.ilks(ilk);
+        uint256 priceRay = getCurrentPrice(ilk);
         
         if (art == 0) return;
 
         uint256 totalDebtValueRAD = art * rate;
         uint256 targetCollateralValueRAD = (targetHF * (totalDebtValueRAD * mat / 1e27)) / 1e18;
         
-        (uint256 ink, ) = vat.urns(ilk, urn);
-        uint256 currentColValueRAD = ink * getCurrentPrice(ilk);
+        uint256 currentColValueRAD = ink * priceRay;
         
         if (currentColValueRAD >= targetCollateralValueRAD) return;
         
         uint256 deficitRAD = targetCollateralValueRAD - currentColValueRAD;
-        uint256 gemToInject = deficitRAD / getCurrentPrice(ilk);
+        uint256 gemToInject = deficitRAD / priceRay;
         
         uint256 available = totalBuffer - totalUsed;
         if (gemToInject > available) gemToInject = available;
@@ -164,25 +185,42 @@ contract MakerProtectionContract is GhostBuffer {
     }
 
     function _applyRepayment(uint256 amount) internal {
+        console.log("Repayment: amount", amount);
         _pullFunds(amount);
+        console.log("Repayment: funds pulled");
         address urn = cdpManager.urns(cdpId);
         bytes32 ilk = cdpManager.ilks(cdpId);
         (, uint256 rate, , , ) = vat.ilks(ilk);
         uint256 dart = (amount * 1e27) / rate;
+        console.log("Repayment: dart", dart);
         
         asset.approve(address(daiJoin), amount);
+        console.log("Repayment: approved");
         daiJoin.join(urn, amount);
+        console.log("Repayment: joined");
         cdpManager.frob(cdpId, 0, -int256(dart));
+        console.log("Repayment: frobbed");
         emit Injected(amount);
     }
 
     function _applyCollateral(uint256 amount) internal {
         _pullFunds(amount);
         address urn = cdpManager.urns(cdpId);
-        
-        asset.approve(address(daiJoin), amount);
-        // Standard GemJoin (or DAI Join) interface: join(address, uint)
-        IDaiJoin(address(daiJoin)).join(urn, amount);
+        if (useEthJoin) {
+            IWETH(address(asset)).withdraw(amount);
+            // Using raw call for robustness across different join versions
+            (bool success, bytes memory data) = address(daiJoin).call{value: amount}(abi.encodeWithSignature("join(address)", urn));
+            if (!success) {
+                if (data.length > 0) {
+                    assembly { revert(add(data, 32), mload(data)) }
+                }
+                require(false, "Join failed");
+            }
+        } else {
+            asset.approve(address(daiJoin), amount);
+            IGemJoin(address(daiJoin)).join(urn, amount);
+        }
+
         cdpManager.frob(cdpId, int256(amount), 0);
         emit Injected(amount);
     }

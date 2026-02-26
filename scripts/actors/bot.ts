@@ -89,6 +89,11 @@ export async function deployProtection(params: DeployProtectionArgs) {
     const ProtectionFactory = await ethers.getContractFactory("MakerProtectionContract", botWallet);
 
     const protocolTreasury = (scenario.system && scenario.system.treasury) || ethers.ZeroAddress;
+
+    const balance = await ethers.provider.getBalance(botWallet.address);
+    log.info(`Deployer: ${botWallet.address}, Balance: ${ethers.formatEther(balance)} ETH`);
+    log.info(`Args: borrower=${borrower.address}, duration=${fillDuration}, minBuffer=${ethers.formatEther(minBuffer)}, asset=${assetAddr}, model=${fundingModel}, mech=${mechanismType}, strat=${strategyType}, vat=${MCD_VAT}, spot=${MCD_SPOTTER}, cdpMgr=${CDP_MANAGER}, join=${joinAddr}, cdpId=${cdpId}, trigger=${ethers.formatEther(triggerHF)}, target=${ethers.formatEther(targetHF)}, useEthJoin=${mechanism === "CollateralInjection"}, treasury=${protocolTreasury}`);
+
     const protection = await ProtectionFactory.deploy(
         borrower.address,
         fillDuration,
@@ -104,7 +109,7 @@ export async function deployProtection(params: DeployProtectionArgs) {
         cdpId,
         triggerHF,
         targetHF,
-        mechanism === "CollateralInjection", // useEthJoin
+        false, // Force useEthJoin to false as we're using WETH and 0x2f0b responds to GemJoin
         protocolTreasury
     );
     await protection.waitForDeployment();
@@ -275,21 +280,26 @@ export async function topup(params: TopupArgs) {
     log.info(`Buffer status: ${ethers.formatEther(used)} / ${ethers.formatEther(total)} ${symbol} used`);
 
     log.info(`Calling protect()...`);
-    const protectionPlus = await ethers.getContractAt([
+    const calldata = protection.interface.encodeFunctionData("protect", []);
+    log.info(`Encoded calldata: ${calldata}`);
+
+    const tx = await (protection as any).protect({
+        gasLimit: 8_000_000
+    });
+    log.info(`Tx hash: ${tx.hash}`);
+    const receipt = await tx.wait();
+
+    const eventIface = new ethers.Interface([
         "event RescueExecuted(uint256 hfBefore, uint256 hfAfter, uint256 amount)",
         "event RebalanceExecuted(uint256 hfBefore, uint256 hfAfter, uint256 amount)",
         "event Injected(uint256 amount)",
         "event Reclaimed(uint256 amount)"
-    ], protectionAddr, wallet);
-
-    const tx = await (protection as any).protect({ gasLimit: 8_000_000 });
-    log.info(`Tx hash: ${tx.hash}`);
-    const receipt = await tx.wait();
+    ]);
 
     let acted = false;
     for (const l of receipt.logs) {
         try {
-            const parsed = (protectionPlus as any).interface.parseLog(l);
+            const parsed = eventIface.parseLog(l);
             if (parsed?.name === "RescueExecuted") {
                 const { hfBefore, hfAfter, amount } = parsed.args;
                 log.success(`Rescued: ${ethers.formatEther(hfBefore)} -> ${ethers.formatEther(hfAfter)}`);

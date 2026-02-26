@@ -3,6 +3,7 @@ pragma solidity ^0.8.20;
 
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import "hardhat/console.sol";
 
 interface IProtocolTreasuryForBuffer {
     function payoutBounty(address bot) external;
@@ -92,11 +93,12 @@ contract GhostBuffer is ReentrancyGuard {
      * @dev Allows the treasury to collect the protocol fee.
      */
     function triggerBounty() internal {
+        console.log("GhostBuffer: triggerBounty to", msg.sender);
         if (protocolTreasury != address(0)) {
             try IProtocolTreasuryForBuffer(protocolTreasury).payoutBounty(msg.sender) {
-                // Success
+                console.log("GhostBuffer: bounty payout SUCCESS");
             } catch {
-                // Ignore failure to avoid blocking protection
+                console.log("GhostBuffer: bounty payout FAILED (caught)");
                 emit DebugPay(address(this), protocolTreasury, 0, 0); 
             }
         }
@@ -258,14 +260,13 @@ contract GhostBuffer is ReentrancyGuard {
     }
 
     /**
-     * @dev Fallback to accept ETH for premiums.
+     * @dev Fallback to accept ETH.
      */
     receive() external payable {
         if (msg.sender == borrower) {
             totalPremium += msg.value;
             emit PremiumIncreased(msg.value);
-        } else {
-            revert("Only borrower can send ETH for premium");
         }
+        // Allow other sources (e.g. WETH withdrawal) to send ETH without increasing premium
     }
 }
