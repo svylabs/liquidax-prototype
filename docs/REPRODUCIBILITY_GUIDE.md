@@ -55,7 +55,8 @@ npx hardhat gbufr link --loan loan_S1 --gbufr gbufr_S1 --scenario scenarios/scen
 # Alice wraps ETH to pay the protection premium/fee in WETH
 npx hardhat actor wrap --actor Alice_S1 --amount 1 --scenario scenarios/scenario-1-refined.json --network localnet
 
-# Fund GhostBuffer (Pay Premium)
+# Alice quotes and funds protection (3 drops survival)
+npx hardhat gbufr quote --loan loan_S1 --pool WethPool_S1 --drops 3 --scenario scenarios/scenario-1-refined.json --network localnet
 npx hardhat gbufr fund --loan loan_S1 --pool WethPool_S1 --drops 3 --scenario scenarios/scenario-1-refined.json --network localnet
 
 # Trigger Rescue (Price Crash to $1500)
@@ -107,7 +108,8 @@ npx hardhat gbufr link --loan loan_S2 --gbufr gbufr_S2 --scenario scenarios/scen
 
 ### Step 4: Protection Lifecycle
 ```bash
-# Alice uses her own DAI (from the loan) to pay the protection premium
+# Alice quotes and funds protection (3 drops survival)
+npx hardhat gbufr quote --loan loan_S2 --pool DaiPool_S2 --drops 3 --scenario scenarios/scenario-2-refined.json --network localnet
 npx hardhat gbufr fund --loan loan_S2 --pool DaiPool_S2 --drops 3 --scenario scenarios/scenario-2-refined.json --network localnet
 
 # Market Stress
@@ -157,7 +159,8 @@ npx hardhat gbufr link --loan loan_S3 --gbufr gbufr_S3 --scenario scenarios/scen
 # Alice wraps ETH for premium payment
 npx hardhat actor wrap --actor Alice_S3 --amount 1 --scenario scenarios/scenario-3-refined.json --network localnet
 
-npx hardhat gbufr fund --loan loan_S3 --pool WethPool_S3 --drops 3 --scenario scenarios/scenario-3-refined.json --network localnet
+npx hardhat gbufr quote --loan loan_S3 --pool WethPool_S3 --amount 1.0 --scenario scenarios/scenario-3-refined.json --network localnet
+npx hardhat gbufr fund --loan loan_S3 --pool WethPool_S3 --amount 1.0 --scenario scenarios/scenario-3-refined.json --network localnet
 npx hardhat oracle update --price 1500 --scenario scenarios/scenario-3-refined.json --network localnet
 npx hardhat gbufr execute --loan loan_S3 --actor Bot_S3 --scenario scenarios/scenario-3-refined.json --network localnet
 ```
@@ -202,7 +205,8 @@ npx hardhat gbufr link --loan loan_S4 --gbufr gbufr_S4 --scenario scenarios/scen
 
 ### Step 4: Protection Lifecycle
 ```bash
-npx hardhat gbufr fund --loan loan_S4 --pool DaiPool_S4 --drops 3 --scenario scenarios/scenario-4-refined.json --network localnet
+npx hardhat gbufr quote --loan loan_S4 --pool DaiPool_S4 --amount 2500 --scenario scenarios/scenario-4-refined.json --network localnet
+npx hardhat gbufr fund --loan loan_S4 --pool DaiPool_S4 --amount 2500 --scenario scenarios/scenario-4-refined.json --network localnet
 npx hardhat oracle update --price 1500 --scenario scenarios/scenario-4-refined.json --network localnet
 npx hardhat gbufr execute --loan loan_S4 --actor Bot_S4 --scenario scenarios/scenario-4-refined.json --network localnet
 ```
