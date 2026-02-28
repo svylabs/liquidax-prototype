@@ -46,7 +46,7 @@ npx hardhat pool stake --name DaiPool_S2 --amount 5000 --actor Bob_S2 --scenario
 ### Step 4: Vault & Protection Setup
 ```bash
 npx hardhat loan open --name loan_S2 --actor Alice_S2 --eth 10 --dai 10000 --scenario scenarios/scenario-2-refined.json --network localnet
-npx hardhat gbufr setup --name gbufr_S2 --loan loan_S2 --mechanism RepayDebt --strategy DynamicBand --scenario scenarios/scenario-2-refined.json --network localnet
+npx hardhat gbufr setup --name gbufr_S2 --loan loan_S2 --mechanism RepayDebt --strategy DynamicBand --duration 30 --scenario scenarios/scenario-2-refined.json --network localnet
 npx hardhat gbufr link --loan loan_S2 --gbufr gbufr_S2 --scenario scenarios/scenario-2-refined.json --network localnet
 ```
 **Output Highlights**:
@@ -69,7 +69,7 @@ npx hardhat gbufr quote --loan loan_S2 --pool DaiPool_S2 --drops 3 --scenario sc
 ```
 
 ```bash
-npx hardhat gbufr fund --loan loan_S2 --pool DaiPool_S2 --drops 3 --scenario scenarios/scenario-2-refined.json --network localnet
+npx hardhat gbufr fund --loan loan_S2 --pool DaiPool_S2 --drops 3 --duration 30 --scenario scenarios/scenario-2-refined.json --network localnet
 ```
 **Output**:
 ```text

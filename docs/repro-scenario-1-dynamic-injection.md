@@ -99,7 +99,7 @@ npx hardhat loan open --name loan_S1 --actor Alice_S1 --eth 10 --dai 10000 --sce
 ```
 
 ```bash
-npx hardhat gbufr setup --name gbufr_S1 --loan loan_S1 --mechanism CollateralInjection --strategy DynamicBand --scenario scenarios/scenario-1-refined.json --network localnet
+npx hardhat gbufr setup --name gbufr_S1 --loan loan_S1 --mechanism CollateralInjection --strategy DynamicBand --duration 30 --scenario scenarios/scenario-1-refined.json --network localnet
 ```
 **Output**:
 ```text
@@ -132,7 +132,7 @@ Done! New WETH Balance: 1.0 WETH
 ```
 
 ```bash
-npx hardhat gbufr fund --loan loan_S1 --pool WethPool_S1 --drops 3 --scenario scenarios/scenario-1-refined.json --network localnet
+npx hardhat gbufr fund --loan loan_S1 --pool WethPool_S1 --drops 3 --duration 30 --scenario scenarios/scenario-1-refined.json --network localnet
 ```
 **Output**:
 ```text

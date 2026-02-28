@@ -23,6 +23,7 @@ contract GhostBuffer is ReentrancyGuard {
     
     address public immutable borrower;
     uint256 public immutable fillDuration;
+    uint256 public immutable protectionDuration;
     uint256 public immutable minimumBuffer;
     uint256 public immutable activationDeadline;
     IERC20 public immutable asset;
@@ -57,6 +58,7 @@ contract GhostBuffer is ReentrancyGuard {
     constructor(
         address _borrower,
         uint256 _fillDuration,
+        uint256 _protectionDuration,
         uint256 _minimumBuffer,
         address _asset,
         FundingModel _fundingModel,
@@ -71,6 +73,7 @@ contract GhostBuffer is ReentrancyGuard {
 
         borrower = _borrower;
         fillDuration = _fillDuration;
+        protectionDuration = _protectionDuration;
         minimumBuffer = _minimumBuffer;
         activationDeadline = block.timestamp + _fillDuration;
         asset = IERC20(_asset);

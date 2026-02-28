@@ -159,13 +159,12 @@ contract UnderwriterPool is ReentrancyGuard {
         // Collect premium (borrower must approve pool)
         // For simplicity in this demo, we'll assume the premium calculation is handled or fixed.
         // Actually, let's keep the pricing logic if possible.
-        // But GhostBuffer has a fillDuration and minimumBuffer which we can use.
         GhostBuffer buffer = GhostBuffer(payable(_buffer));
         require(buffer.borrower() == msg.sender, "Only borrower can buy protection");
         require(buffer.minimumBuffer() == _amount, "Amount mismatch");
         require(!buffer.isActivated(), "Buffer already active");
 
-        uint256 price = getPrice(_amount, buffer.fillDuration());
+        uint256 price = getPrice(_amount, buffer.protectionDuration());
         asset.transferFrom(msg.sender, address(this), price);
         
         require(asset.balanceOf(address(this)) >= _amount, "Insufficient pool liquidity");

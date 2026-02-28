@@ -34,6 +34,7 @@ contract MakerProtectionContract is GhostBuffer {
     constructor(
         address _borrower,
         uint256 _fillDuration,
+        uint256 _protectionDuration,
         uint256 _minimumBuffer,
         address _asset,
         FundingModel _fundingModel,
@@ -48,7 +49,7 @@ contract MakerProtectionContract is GhostBuffer {
         uint256 _targetHF,
         bool _useEthJoin,
         address _protocolTreasury
-    ) GhostBuffer(_borrower, _fillDuration, _minimumBuffer, _asset, _fundingModel, _mechanism, _strategy, _protocolTreasury) payable {
+    ) GhostBuffer(_borrower, _fillDuration, _protectionDuration, _minimumBuffer, _asset, _fundingModel, _mechanism, _strategy, _protocolTreasury) payable {
         vat = IVat(_vat);
         spotter = ISpotter(_spotter);
         cdpManager = ICdpManager(_cdpManager);

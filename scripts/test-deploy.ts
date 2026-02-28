@@ -25,7 +25,8 @@ async function main() {
     try {
         const protection = await ProtectionFactory.deploy(
             "0x0000000000000000000000000000000000000001", // borrower
-            3600, // duration
+            3600, // fillDuration
+            3600 * 24 * 30, // protectionDuration
             ethers.parseEther("1"), // minBuffer
             DAI, // asset
             0, // fundingModel

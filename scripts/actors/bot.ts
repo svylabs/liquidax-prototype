@@ -74,7 +74,8 @@ export async function deployProtection(params: DeployProtectionArgs) {
 
     log.info(`Deploying GhostBuffer for borrower ${borrowerName} (CDP: ${cdpId})...`);
 
-    const fillDuration = duration ? Number(duration) : 3600 * 24 * 7;
+    const protectionDuration = duration ? Number(duration) * 86400 : 3600 * 24 * 30;
+    const fillDuration = 3600 * 24 * 7;
     const minBuffer = minBufferIn ? ethers.parseEther(minBufferIn) : ethers.parseEther("1000");
     const fundingModel = model === "Instant" ? 1 : 0;
     const mechanismType = mechanism === "CollateralInjection" ? 0 : 1;
@@ -92,11 +93,12 @@ export async function deployProtection(params: DeployProtectionArgs) {
 
     const balance = await ethers.provider.getBalance(botWallet.address);
     log.info(`Deployer: ${botWallet.address}, Balance: ${ethers.formatEther(balance)} ETH`);
-    log.info(`Args: borrower=${borrower.address}, duration=${fillDuration}, minBuffer=${ethers.formatEther(minBuffer)}, asset=${assetAddr}, model=${fundingModel}, mech=${mechanismType}, strat=${strategyType}, vat=${MCD_VAT}, spot=${MCD_SPOTTER}, cdpMgr=${CDP_MANAGER}, join=${joinAddr}, cdpId=${cdpId}, trigger=${ethers.formatEther(triggerHF)}, target=${ethers.formatEther(targetHF)}, useEthJoin=${mechanism === "CollateralInjection"}, treasury=${protocolTreasury}`);
+    log.info(`Args: borrower=${borrower.address}, fillDuration=${fillDuration}, protectionDuration=${protectionDuration}, minBuffer=${ethers.formatEther(minBuffer)}, asset=${assetAddr}, model=${fundingModel}, mech=${mechanismType}, strat=${strategyType}, vat=${MCD_VAT}, spot=${MCD_SPOTTER}, cdpMgr=${CDP_MANAGER}, join=${joinAddr}, cdpId=${cdpId}, trigger=${ethers.formatEther(triggerHF)}, target=${ethers.formatEther(targetHF)}, useEthJoin=${mechanism === "CollateralInjection"}, treasury=${protocolTreasury}`);
 
     const protection = await ProtectionFactory.deploy(
         borrower.address,
         fillDuration,
+        protectionDuration,
         minBuffer,
         assetAddr,
         fundingModel,

@@ -41,7 +41,7 @@ Wrapping 20 ETH for Bob_S3...
 ### Step 4: Vault & Protection Setup
 ```bash
 npx hardhat loan open --name loan_S3 --actor Alice_S3 --eth 10 --dai 10000 --scenario scenarios/scenario-3-refined.json --network localnet
-npx hardhat gbufr setup --name gbufr_S3 --loan loan_S3 --mechanism CollateralInjection --strategy OneShot --scenario scenarios/scenario-3-refined.json --network localnet
+npx hardhat gbufr setup --name gbufr_S3 --loan loan_S3 --mechanism CollateralInjection --strategy OneShot --duration 30 --scenario scenarios/scenario-3-refined.json --network localnet
 npx hardhat gbufr link --loan loan_S3 --gbufr gbufr_S3 --scenario scenarios/scenario-3-refined.json --network localnet
 ```
 **Output Highlights**:
@@ -68,7 +68,7 @@ Wrapping 1 ETH for Alice_S3...
 ```
 
 ```bash
-npx hardhat gbufr fund --loan loan_S3 --pool WethPool_S3 --amount 1.0 --scenario scenarios/scenario-3-refined.json --network localnet
+npx hardhat gbufr fund --loan loan_S3 --pool WethPool_S3 --amount 1.0 --duration 30 --scenario scenarios/scenario-3-refined.json --network localnet
 ```
 **Output**:
 ```text
