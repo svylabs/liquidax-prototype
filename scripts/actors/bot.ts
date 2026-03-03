@@ -441,6 +441,76 @@ export async function computeTopup(params: ComputeTopupArgs) {
     };
 }
 
+export async function exitProtection(params: { loan: string, scenario: string, actor?: string }) {
+    const { ethers } = require("hardhat");
+    const { loan: loanName, scenario: scenarioPath, actor: actorName } = params;
+
+    const scenario = loadScenario(scenarioPath);
+    const loan = scenario.parameters.loans?.[loanName];
+    if (!loan) throw new Error(`Loan '${loanName}' not found`);
+
+    const bufferAddr = loan.protectionAddr;
+    if (!bufferAddr) throw new Error(`No protection linked to loan ${loanName}`);
+
+    let wallet;
+    if (actorName) {
+        const actor = getActor(scenario, actorName);
+        wallet = await getWallet(actor?.privateKey);
+    } else {
+        wallet = await getWallet();
+    }
+
+    const protection = await ethers.getContractAt("MakerProtectionContract", bufferAddr, wallet);
+
+    const expired = await protection.isExpired();
+    if (!expired) {
+        const expiry = await protection.protectionExpiry();
+        const now = Math.floor(Date.now() / 1000);
+        log.info(`Protection not yet expired. Expiry in ${Number(expiry) - now} seconds.`);
+        return { success: false, reason: "Not expired" };
+    }
+
+    const healthy = await protection.isHealthyWithoutBuffer();
+    if (!healthy) {
+        log.info("Vault is NOT healthy enough for standard exit. Use emergency-exit strategy.");
+        return { success: false, reason: "Not healthy" };
+    }
+
+    log.info(`Exiting protection for loan ${loanName}...`);
+    const tx = await protection.exit();
+    await tx.wait();
+    log.success(`Successfully exited protection for loan ${loanName}`);
+    return { success: true };
+}
+
+export async function emergencyExit(params: { loan: string, strategy: string, data?: string, scenario: string, actor?: string }) {
+    const { ethers } = require("hardhat");
+    const { loan: loanName, strategy: strategyName, data = "0x", scenario: scenarioPath, actor: actorName } = params;
+
+    const scenario = loadScenario(scenarioPath);
+    const loan = scenario.parameters.loans?.[loanName];
+    const bufferAddr = loan?.protectionAddr;
+    if (!bufferAddr) throw new Error(`No protection linked to loan ${loanName}`);
+
+    const strategyAddr = scenario.system?.strategies?.[strategyName] || strategyName;
+
+    let wallet;
+    if (actorName) {
+        const actor = getActor(scenario, actorName);
+        wallet = await getWallet(actor?.privateKey);
+    } else {
+        wallet = await getWallet();
+    }
+
+    const protection = await ethers.getContractAt("MakerProtectionContract", bufferAddr, wallet);
+
+    log.info(`Triggering emergency exit for loan ${loanName} using strategy ${strategyName}...`);
+    const tx = await protection.emergencyExit(strategyAddr, data);
+    await tx.wait();
+    log.success(`Emergency exit triggered for loan ${loanName}`);
+    return { success: true };
+}
+
 export const actions: Record<string, (args: string[]) => Promise<any>> = {
     "deploy-protection": async (args: string[]) => {
         const params = parseArgs(args);
@@ -472,6 +542,24 @@ export const actions: Record<string, (args: string[]) => Promise<any>> = {
         return computeTopup({
             loan: params.loan,
             scenario: params.scenario
+        });
+    },
+    "exit": async (args: string[]) => {
+        const params = parseArgs(args);
+        return exitProtection({
+            loan: params.loan,
+            scenario: params.scenario,
+            actor: params.actor
+        });
+    },
+    "emergency-exit": async (args: string[]) => {
+        const params = parseArgs(args);
+        return emergencyExit({
+            loan: params.loan,
+            strategy: params.strategy,
+            data: params.data,
+            scenario: params.scenario,
+            actor: params.actor
         });
     }
 };

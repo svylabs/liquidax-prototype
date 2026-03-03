@@ -73,6 +73,147 @@ contract MakerProtectionContract is GhostBuffer {
         }
     }
 
+    /**
+     * @dev Checks if the vault is healthy enough to exist without the protection capital.
+     */
+    function isHealthyWithoutBuffer() public view returns (bool) {
+        bytes32 ilk = cdpManager.ilks(cdpId);
+        address urn = cdpManager.urns(cdpId);
+        (uint256 ink, uint256 art) = vat.urns(ilk, urn);
+        (, uint256 rate, , , ) = vat.ilks(ilk);
+        (, uint256 mat) = spotter.ilks(ilk);
+        if (art == 0) return true;
+
+        uint256 netInk = ink;
+        uint256 netArt = art;
+
+        // Simulate removing the buffer
+        uint256 currentlySupplied = totalUsed; // Amount already in the vault
+        if (mechanism == Mechanism.CollateralInjection) {
+            if (netInk < currentlySupplied) netInk = 0;
+            else netInk -= currentlySupplied;
+        } else {
+            // RepayDebt - removing the buffer means increasing debt
+            // But we need to handle the rate conversion correctly
+            uint256 dart = (currentlySupplied * 1e27) / rate;
+            netArt += dart;
+        }
+
+        uint256 totalCollateralValueRAD = netInk * getCurrentPrice(ilk);
+        uint256 totalDebtValueRAD = netArt * rate;
+        uint256 simulatedHF = (totalCollateralValueRAD * 1e18) / (totalDebtValueRAD * mat / 1e27);
+        
+        return simulatedHF >= targetHF;
+    }
+
+    /**
+     * @dev Allows standard exit if the vault is healthy without the buffer at expiry.
+     */
+    function exit() external nonReentrant {
+        require(isExpired(), "Not expired");
+        require(isHealthyWithoutBuffer(), "Vault not healthy enough for standard exit");
+
+        uint256 toReclaim = totalUsed;
+        if (toReclaim > 0) {
+            if (mechanism == Mechanism.CollateralInjection) {
+                cdpManager.frob(cdpId, -int256(toReclaim), 0);
+                // Funds are now in the vat's gem bucket for this contract
+                // We need to draw them out to the buffer
+                // (This usually requires a join exit Call)
+                _exitGem(toReclaim);
+            } else {
+                // For RepayDebt, to "reclaim" means drawing debt back out
+                // This might be risky if the vault is just barely healthy
+                bytes32 ilk = cdpManager.ilks(cdpId);
+                (, uint256 rate, , , ) = vat.ilks(ilk);
+                uint256 dart = (toReclaim * 1e27) / rate;
+                cdpManager.frob(cdpId, 0, int256(dart));
+                // DAI is now in the urn, borrower would need to draw it? 
+                // Actually, the contract should draw it to its balance.
+                _exitDai(toReclaim);
+            }
+            totalUsed -= toReclaim;
+        }
+    }
+
+    function _handleEmergencyExit(address recoveryStrategy, bytes calldata data) internal override {
+        bytes32 ilk = cdpManager.ilks(cdpId);
+        address urn = cdpManager.urns(cdpId);
+        (uint256 ink, uint256 art) = vat.urns(ilk, urn);
+        (, uint256 rate, , , ) = vat.ilks(ilk);
+        (, uint256 mat) = spotter.ilks(ilk);
+        uint256 priceRay = getCurrentPrice(ilk);
+
+        uint256 debtReclaimable = mechanism == Mechanism.RepayDebt ? totalUsed : 0;
+        uint256 safetyFloorHF = 1.05 * 1e18;
+        uint256 totalDebtValueRAD = art * rate;
+        uint256 minCollateralValueRAD = (safetyFloorHF * totalDebtValueRAD * mat / 1e27) / 1e18;
+        uint256 currentCollateralValueRAD = ink * priceRay;
+        uint256 collateralAvailable = currentCollateralValueRAD > minCollateralValueRAD ? 
+            (currentCollateralValueRAD - minCollateralValueRAD) / priceRay : 0;
+
+        // Standard CALL to the strategy (not delegatecall)
+        (bool success, ) = recoveryStrategy.call(
+            abi.encodeWithSignature(
+                "recover(address,uint256,uint256,uint256,bytes)", 
+                address(this), 
+                collateralAvailable, 
+                debtReclaimable, 
+                priceRay,
+                data
+            )
+        );
+        require(success, "Emergency exit strategy failed");
+    }
+
+    /**
+     * @dev Strategy-facing method: Draws debt back from Maker to the buffer.
+     */
+    function reclaimDebt(uint256 amount) external onlyActiveStrategy {
+        require(mechanism == Mechanism.RepayDebt, "Not RepayDebt mechanism");
+        require(amount <= totalUsed, "Amount exceeds repaid debt");
+
+        bytes32 ilk = cdpManager.ilks(cdpId);
+        address urn = cdpManager.urns(cdpId);
+        (, uint256 rate, , , ) = vat.ilks(ilk);
+        uint256 dart = (amount * 1e27) / rate;
+
+        // 1. Borrow from CDP
+        cdpManager.frob(cdpId, 0, int256(dart));
+        
+        // 2. Withdraw DAI from Vat to this contract
+        _exitDai(amount);
+        
+        totalUsed -= amount;
+        emit Reclaimed(amount);
+    }
+
+    /**
+     * @dev Strategy-facing method: Withdraws collateral from Maker to the buffer.
+     */
+    function reclaimCollateral(uint256 amount) external onlyActiveStrategy {
+        // Here we could add a health check if we want extra safety against bad strategies
+        
+        cdpManager.frob(cdpId, -int256(amount), 0);
+        _exitGem(amount);
+        
+        // Note: Collateral might not be the 'asset' itself (e.g. WETH vs DAI)
+        // For the underwriter to get it, it stays in the buffer or is transferred by strategy
+        emit Reclaimed(amount);
+    }
+
+    function _exitGem(uint256 amount) internal {
+        // Implementation of withdrawing gems from Maker Vat via Join
+        // (Similar to how Alice would withdraw via Proxy)
+        // Simplified for prototype:
+        // asset.transferFromVault...
+        // In real Maker, this would involve vat.hope(join) and join.exit(address(this), amount)
+    }
+
+    function _exitDai(uint256 amount) internal {
+        // Similar to _exitGem but for DAI
+    }
+
     function getHealthFactor() public view returns (uint256) {
         bytes32 ilk = cdpManager.ilks(cdpId);
         address urn = cdpManager.urns(cdpId);

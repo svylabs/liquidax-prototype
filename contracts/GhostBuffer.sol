@@ -30,6 +30,8 @@ contract GhostBuffer is ReentrancyGuard {
     FundingModel public immutable fundingModel;
     Mechanism public immutable mechanism;
     Strategy public immutable strategy;
+    uint256 public protectionExpiry;
+    address public activeStrategy;
 
     uint256 public totalPremium; 
     uint256 public totalBuffer;
@@ -43,6 +45,11 @@ contract GhostBuffer is ReentrancyGuard {
     address[] public underwritersList;
     uint256 public totalUsed;
     uint256 public targetAmount; // The intended buffer capacity
+
+    modifier onlyActiveStrategy() {
+        require(msg.sender == activeStrategy, "Only active strategy");
+        _;
+    }
 
     error BufferNotActivated();
     error InsufficientBuffer();
@@ -146,6 +153,7 @@ contract GhostBuffer is ReentrancyGuard {
 
     function _activate() internal {
         isActivated = true;
+        protectionExpiry = block.timestamp + protectionDuration;
         emit Activated(totalBuffer);
     }
 
@@ -157,6 +165,10 @@ contract GhostBuffer is ReentrancyGuard {
         require(block.timestamp <= activationDeadline, "Funding period over");
         require(totalBuffer >= minimumBuffer, "Minimum buffer not met");
         _activate();
+    }
+
+    function isExpired() public view returns (bool) {
+        return isActivated && block.timestamp >= protectionExpiry;
     }
 
     /**
@@ -227,6 +239,22 @@ contract GhostBuffer is ReentrancyGuard {
         require(msg.sender == address(this), "Only self-authorized");
         _pullFunds(amount);
         asset.transfer(msg.sender, amount);
+    }
+
+    /**
+     * @dev Allows underwriters to recover funds via a strategy if the vault is stressed at expiry.
+     */
+    function emergencyExit(address recoveryStrategy, bytes calldata data) external nonReentrant {
+        require(isExpired(), "Protection not yet expired");
+        require(recoveryStrategy != address(0), "Invalid strategy");
+        
+        activeStrategy = recoveryStrategy;
+        _handleEmergencyExit(recoveryStrategy, data);
+        activeStrategy = address(0);
+    }
+
+    function _handleEmergencyExit(address recoveryStrategy, bytes calldata data) internal virtual {
+        // To be implemented by derived contracts (e.g. MakerProtectionContract)
     }
 
     /**

@@ -152,6 +152,26 @@ gbufrScope.task("execute", "Trigger a top-up (rescue) transaction")
         await topup(taskArgs);
     });
 
+gbufrScope.task("exit", "Reclaim underwriter capital after protection expiry (Standard)")
+    .addParam("loan", "Loan name")
+    .addOptionalParam("actor", "Signer name (optional)")
+    .addParam("scenario", "Path to scenario JSON file")
+    .setAction(async (taskArgs) => {
+        const { exitProtection } = require("../scripts/actors/bot");
+        await exitProtection(taskArgs);
+    });
+
+gbufrScope.task("emergency-exit", "Reclaim capital via strategy if vault is stressed at expiry")
+    .addParam("loan", "Loan name")
+    .addParam("strategy", "Strategy address or name")
+    .addOptionalParam("data", "Extra data for strategy", "0x")
+    .addOptionalParam("actor", "Signer name (optional)")
+    .addParam("scenario", "Path to scenario JSON file")
+    .setAction(async (taskArgs) => {
+        const { emergencyExit } = require("../scripts/actors/bot");
+        await emergencyExit(taskArgs);
+    });
+
 // --- Pool Scope ---
 
 poolScope.task("deploy", "Deploy a new InstantUnderwriterPool")
