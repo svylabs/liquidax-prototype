@@ -3,13 +3,14 @@ pragma solidity ^0.8.20;
 
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import "./GhostBuffer.sol";
+import "./interfaces/IUnderwriterPool.sol";
 
 /**
  * @title UnderwriterPool
  * @dev Pooled capital for underwriting GhostBuffers, managed by a professional underwriter.
  * Uses a share-based system for pro-rata distribution of premiums.
  */
-contract UnderwriterPool is ReentrancyGuard {
+contract UnderwriterPool is ReentrancyGuard, IUnderwriterPool {
     address public immutable manager;
     IERC20 public immutable asset;
     
@@ -227,4 +228,77 @@ contract UnderwriterPool is ReentrancyGuard {
         
         emit PremiumCollected(_buffer, collected);
     }
+
+    /**
+     * @dev Reclaims funds from an emergency recovery event and distributes bot reward.
+     */
+    function distributeRecovery(
+        address bot, 
+        uint256 amount, 
+        uint256 collateralAmount, 
+        address collateralAsset,
+        uint256 collateralPrice
+    ) external override nonReentrant {
+        // 1. Calculate Total Value in primary asset units
+        uint256 colValue = (collateralAmount * collateralPrice) / 1e27;
+        uint256 totalValue = amount + colValue;
+
+        // 2. Bot gets 0.5% of totalValue. (5/1000)
+        uint256 botRewardValue = (totalValue * 5) / 1000;
+        
+        uint256 botDebtReward = 0;
+        uint256 botColReward = 0;
+
+        // Try to pay bot in collateral first
+        if (collateralAmount > 0) {
+            botColReward = (botRewardValue * 1e27) / collateralPrice;
+            if (botColReward > collateralAmount) botColReward = collateralAmount;
+            
+            // Collect collateral from msg.sender (MPC)
+            if (collateralAsset == address(0)) {
+                // ETH: already handled if sent, but here we assume transferFrom if it was WETH.
+                // If it's pure ETH, MPC should have sent it.
+            } else {
+                IERC20(collateralAsset).transferFrom(msg.sender, address(this), collateralAmount);
+                // Pay bot
+                if (botColReward > 0) {
+                    IERC20(collateralAsset).transfer(bot, botColReward);
+                }
+            }
+        }
+
+        // Collect primary asset from msg.sender (MPC)
+        if (amount > 0) {
+            asset.transferFrom(msg.sender, address(this), amount);
+        }
+
+        // If bot reward still remains (col wasn't enough), pay from asset
+        uint256 botRewardValueInCol = (botColReward * collateralPrice) / 1e27;
+        if (botRewardValueInCol < botRewardValue) {
+            botDebtReward = botRewardValue - botRewardValueInCol;
+            if (botDebtReward > amount) botDebtReward = amount;
+            if (botDebtReward > 0) {
+                asset.transfer(bot, botDebtReward);
+            }
+        }
+
+        // 3. Accounting
+        // The pool "gained" (amount - botDebtReward) of primary asset
+        // and (collateralAmount - botColReward) of collateral asset.
+        
+        // We decrement deployedFunds by the amount of primary asset that actually came back to pool
+        uint256 netAssetRecovered = amount >= botDebtReward ? amount - botDebtReward : 0;
+        
+        uint256 toReclaim = netAssetRecovered;
+        if (toReclaim > bufferBalances[msg.sender]) {
+            toReclaim = bufferBalances[msg.sender];
+        }
+
+        deployedFunds -= toReclaim;
+        bufferBalances[msg.sender] -= toReclaim;
+
+        emit Reclaimed(msg.sender, amount);
+    }
+
+    receive() external payable {}
 }

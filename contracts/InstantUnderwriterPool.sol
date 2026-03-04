@@ -5,6 +5,7 @@ import "./interfaces/IVat.sol";
 import "./interfaces/ISpotter.sol";
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import "./GhostBuffer.sol";
+import "./interfaces/IUnderwriterPool.sol";
 import "hardhat/console.sol";
  
 interface IProtocolTreasury {
@@ -20,7 +21,7 @@ interface IProtocolGovernance {
  * @title InstantUnderwriterPool
  * @dev Underwriter Pool with instant liquidity and a pricing function. Underwriters set pricing parameters. Borrowers specify collateral/duration, contract prices and deploys to GhostBuffer, and manages premium distribution to stakers.
  */
-contract InstantUnderwriterPool is ReentrancyGuard {
+contract InstantUnderwriterPool is ReentrancyGuard, IUnderwriterPool {
     // --- Pool State ---
     address public immutable manager;
     IERC20 public immutable asset;
@@ -204,6 +205,63 @@ contract InstantUnderwriterPool is ReentrancyGuard {
 
     function distributePremium(uint256 amount) internal {
         emit PremiumDistributed(amount);
+    }
+
+    /**
+     * @dev Reclaims funds from an emergency recovery event and distributes bot reward.
+     */
+    function distributeRecovery(
+        address bot, 
+        uint256 amount, 
+        uint256 collateralAmount, 
+        address collateralAsset,
+        uint256 collateralPrice
+    ) external override nonReentrant {
+        // 1. Calculate Total Value
+        uint256 colValue = (collateralAmount * collateralPrice) / 1e27;
+        uint256 totalValue = amount + colValue;
+
+        // 2. Bot gets 0.5% (5/1000)
+        uint256 botRewardValue = (totalValue * 5) / 1000;
+        
+        uint256 botDebtReward = 0;
+        uint256 botColReward = 0;
+
+        if (collateralAmount > 0) {
+            botColReward = (botRewardValue * 1e27) / collateralPrice;
+            if (botColReward > collateralAmount) botColReward = collateralAmount;
+            
+            if (collateralAsset != address(0)) {
+                IERC20(collateralAsset).transferFrom(msg.sender, address(this), collateralAmount);
+                if (botColReward > 0) {
+                    IERC20(collateralAsset).transfer(bot, botColReward);
+                }
+            }
+        }
+
+        if (amount > 0) {
+            asset.transferFrom(msg.sender, address(this), amount);
+        }
+
+        uint256 botRewardValueInCol = (botColReward * collateralPrice) / 1e27;
+        if (botRewardValueInCol < botRewardValue) {
+            botDebtReward = botRewardValue - botRewardValueInCol;
+            if (botDebtReward > amount) botDebtReward = amount;
+            if (botDebtReward > 0) {
+                asset.transfer(bot, botDebtReward);
+            }
+        }
+
+        // 3. Accounting
+        uint256 netAssetRecovered = amount >= botDebtReward ? amount - botDebtReward : 0;
+        
+        uint256 toReclaim = netAssetRecovered;
+        if (toReclaim > bufferBalances[msg.sender]) {
+            toReclaim = bufferBalances[msg.sender];
+        }
+
+        deployedFunds -= toReclaim;
+        bufferBalances[msg.sender] -= toReclaim;
     }
  
     receive() external payable {}

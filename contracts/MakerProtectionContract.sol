@@ -8,6 +8,8 @@ import "./interfaces/ICdpManager.sol";
 import "./interfaces/IDaiJoin.sol";
 import "./interfaces/IJoin.sol";
 import "./interfaces/IWETH.sol";
+import "./interfaces/IRecoveryStrategy.sol";
+import "./interfaces/IUnderwriterPool.sol";
 import "hardhat/console.sol";
 
 /**
@@ -19,7 +21,7 @@ contract MakerProtectionContract is GhostBuffer {
     ISpotter public immutable spotter;
     ICdpManager public immutable cdpManager;
     IDaiJoin public immutable daiJoin;
-    IJoin public immutable gemJoin;
+    IGemJoin public immutable gemJoin;
     
     uint256 public immutable cdpId;
     uint256 public immutable triggerHF; // e.g. 1.1e18
@@ -56,7 +58,7 @@ contract MakerProtectionContract is GhostBuffer {
         spotter = ISpotter(_spotter);
         cdpManager = ICdpManager(_cdpManager);
         daiJoin = IDaiJoin(_daiJoin);
-        gemJoin = IJoin(_gemJoin);
+        gemJoin = IGemJoin(_gemJoin);
         cdpId = _cdpId;
         triggerHF = _triggerHF;
         targetHF = _targetHF;
@@ -147,18 +149,43 @@ contract MakerProtectionContract is GhostBuffer {
         uint256 collateralAvailable = currentCollateralValueRAD > minCollateralValueRAD ? 
             (currentCollateralValueRAD - minCollateralValueRAD) / priceRay : 0;
 
-        // Standard CALL to the strategy (not delegatecall)
-        (bool success, ) = recoveryStrategy.call(
-            abi.encodeWithSignature(
-                "recover(address,uint256,uint256,uint256,bytes)", 
-                address(this), 
-                collateralAvailable, 
-                debtReclaimable, 
-                priceRay,
-                data
-            )
+        IRecoveryStrategy strategyContract = IRecoveryStrategy(recoveryStrategy);
+
+        // 1. Recover assets (Debt/Collateral) back to this contract first
+        uint256 recoveryValue = strategyContract.recover(
+            address(this), 
+            collateralAvailable, 
+            debtReclaimable, 
+            priceRay,
+            data
         );
-        require(success, "Emergency exit strategy failed");
+
+        // 2. Distribute recovered amounts (can go to bot, underwriters, etc.)
+        // We track local balances before and after if we want total precision, 
+        // but for high level we pass the totals.
+        address collateralToken = useEthJoin ? address(0) : address(asset);
+        strategyContract.distributeRecoveredAmounts(
+            address(this),
+            msg.sender, // bot
+            debtReclaimable > 0 ? totalUsed : 0, 
+            address(asset),
+            collateralAvailable, 
+            collateralToken
+        );
+
+        // 3. Sweep ANY remaining balance in this contract to underwriterPool
+        _sweepRemnant();
+    }
+
+    function _sweepRemnant() internal {
+        uint256 remAsset = asset.balanceOf(address(this));
+        if (remAsset > 0) {
+            asset.transfer(underwriterPool, remAsset);
+        }
+        if (address(this).balance > 0) {
+            (bool success, ) = payable(underwriterPool).call{value: address(this).balance}("");
+            // Don't revert on ETH sweep failure to avoid blocking recovery
+        }
     }
 
     /**
@@ -175,7 +202,23 @@ contract MakerProtectionContract is GhostBuffer {
         _reclaimCollateral(amount);
     }
 
+    function reclaimDebtTo(address to, uint256 amount) external onlyActiveStrategy {
+        _reclaimDebt(to, amount);
+    }
+
+    function reclaimCollateralTo(address to, uint256 amount) external onlyActiveStrategy {
+        _reclaimCollateral(to, amount);
+    }
+
+    function approveUnderwriterPool(address token, uint256 amount) external onlyActiveStrategy {
+        IERC20(token).approve(underwriterPool, amount);
+    }
+
     function _reclaimDebt(uint256 amount) internal {
+        _reclaimDebt(underwriterPool, amount);
+    }
+
+    function _reclaimDebt(address to, uint256 amount) internal {
         require(mechanism == Mechanism.RepayDebt, "Not RepayDebt mechanism");
         require(amount <= totalUsed, "Amount exceeds repaid debt");
 
@@ -187,28 +230,40 @@ contract MakerProtectionContract is GhostBuffer {
         // 1. Borrow from CDP
         cdpManager.frob(cdpId, 0, int256(dart));
         
-        // 2. Withdraw DAI from Vat to the underwriterPool
-        _exitDai(amount);
+        // 2. Withdraw DAI from Vat to the destination
+        _exitDai(to, amount);
         
         totalUsed -= amount;
         emit Reclaimed(amount);
     }
 
     function _reclaimCollateral(uint256 amount) internal {
+        _reclaimCollateral(underwriterPool, amount);
+    }
+
+    function _reclaimCollateral(address to, uint256 amount) internal {
         cdpManager.frob(cdpId, -int256(amount), 0);
-        _exitGem(amount);
+        _exitGem(to, amount);
         
         emit Reclaimed(amount);
     }
 
     function _exitGem(uint256 amount) internal {
+        _exitGem(underwriterPool, amount);
+    }
+
+    function _exitGem(address to, uint256 amount) internal {
         vat.hope(address(gemJoin));
-        gemJoin.exit(underwriterPool, amount);
+        gemJoin.exit(to, amount);
     }
 
     function _exitDai(uint256 amount) internal {
+        _exitDai(underwriterPool, amount);
+    }
+
+    function _exitDai(address to, uint256 amount) internal {
         vat.hope(address(daiJoin));
-        daiJoin.exit(underwriterPool, amount);
+        daiJoin.exit(to, amount);
     }
 
     function getHealthFactor() public view returns (uint256) {

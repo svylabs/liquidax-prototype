@@ -3,6 +3,8 @@ pragma solidity ^0.8.20;
 
 import "../interfaces/IRecoveryStrategy.sol";
 import "../MakerProtectionContract.sol";
+import "../interfaces/IUnderwriterPool.sol";
+import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "hardhat/console.sol";
 
 /**
@@ -21,35 +23,50 @@ contract CollateralWithdrawStrategy is IRecoveryStrategy {
         
         console.log("Strategy: Starting recovery for buffer", buffer);
 
-        // 1. Waterfall Step 1: Try to withdraw collateral directly if possible (even if Stressful)
-        // This might push HF lower, but it's an emergency exit.
-        try this.tryDirectWithdraw(mpc) returns (uint256 amount) {
-            if (amount > 0) {
-                console.log("Strategy: Step 1 SUCCESS - Recovered", amount);
-                return amount;
-            }
-        } catch {
-            console.log("Strategy: Step 1 FAILED");
+        // Standard implementation for prototype:
+        // Reclaim all available if shortfall
+        uint256 toTake = collateralAvailable;
+        if (toTake > 0) {
+            mpc.reclaimCollateralTo(address(mpc), toTake);
         }
 
-        // 2. Waterfall Step 2: Try to liquidated a small portion of collateral via DEX (Simulated)
-        // In a real implementation, this would call Uniswap to swap WETH -> DAI
-        console.log("Strategy: Step 2 - DEX Liquidation (Simulated)");
-        // amountRecovered = _simulateDexSwap(mpc);
-        
-        // For the prototype, we just return Step 1's failure or a placeholder
-        return 0;
+        return 0; // Simplified
+    }
+
+    function distributeRecoveredAmounts(
+        address buffer,
+        address bot,
+        uint256 totalDebtRecovered,
+        address debtToken,
+        uint256 totalCollateralRecovered,
+        address collateralToken
+    ) external override {
+        MakerProtectionContract mpc = MakerProtectionContract(payable(buffer));
+        address underwriterPool = mpc.underwriterPool();
+
+        // 1. Approvals
+        if (totalDebtRecovered > 0) {
+            mpc.approveUnderwriterPool(debtToken, totalDebtRecovered);
+        }
+        if (totalCollateralRecovered > 0 && collateralToken != address(0)) {
+            mpc.approveUnderwriterPool(collateralToken, totalCollateralRecovered);
+        }
+
+        // 2. Fetch price
+        uint256 price = mpc.getCurrentPrice(mpc.cdpManager().ilks(mpc.cdpId()));
+
+        // 3. Pool distribution (CollateralWithdrawStrategy might have 0 bot fee, 
+        // but for consistency we use the same pool method)
+        IUnderwriterPool(underwriterPool).distributeRecovery(
+            bot,
+            totalDebtRecovered,
+            totalCollateralRecovered,
+            collateralToken,
+            price
+        );
     }
 
     function tryDirectWithdraw(MakerProtectionContract mpc) external returns (uint256) {
-        // This function would be called via delegatecall from MakerProtectionContract
-        // so it has access to its storage and functions if correctly typed.
-        // However, delegatecall into 'this' is tricky. 
-        // In a real system, the logic would be inlined or handled via library.
-        
-        // For prototype, we simulate the 'frob' call
-        // uint256 toReclaim = mpc.totalUsed();
-        // mpc.cdpManager().frob(mpc.cdpId(), -int256(toReclaim), 0);
         return 0; // Simplified
     }
 }

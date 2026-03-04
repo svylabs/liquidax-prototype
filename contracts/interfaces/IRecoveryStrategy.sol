@@ -22,4 +22,22 @@ interface IRecoveryStrategy {
         uint256 collateralPrice,
         bytes calldata data
     ) external returns (uint256 amountRecovered);
+
+    /**
+     * @notice Distributes recovered assets between participants (e.g. bots, underwriters).
+     * @param buffer The address of the GhostBuffer.
+     * @param bot The address of the bot that triggered the recovery.
+     * @param totalDebtRecovered Amount of debt token recovered.
+     * @param debtToken Address of the debt token (asset).
+     * @param totalCollateralRecovered Amount of collateral token recovered.
+     * @param collateralToken Address of the collateral token (0x0 for ETH).
+     */
+    function distributeRecoveredAmounts(
+        address buffer,
+        address bot,
+        uint256 totalDebtRecovered,
+        address debtToken,
+        uint256 totalCollateralRecovered,
+        address collateralToken
+    ) external;
 }

@@ -16,4 +16,5 @@ interface IVat {
     );
     function wards(address) external view returns (uint256);
     function gem(bytes32, address) external view returns (uint256);
+    function hope(address) external;
 }
