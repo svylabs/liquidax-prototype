@@ -19,6 +19,7 @@ contract MakerProtectionContract is GhostBuffer {
     ISpotter public immutable spotter;
     ICdpManager public immutable cdpManager;
     IDaiJoin public immutable daiJoin;
+    IJoin public immutable gemJoin;
     
     uint256 public immutable cdpId;
     uint256 public immutable triggerHF; // e.g. 1.1e18
@@ -44,6 +45,7 @@ contract MakerProtectionContract is GhostBuffer {
         address _spotter,
         address _cdpManager,
         address _daiJoin,
+        address _gemJoin,
         uint256 _cdpId,
         uint256 _triggerHF,
         uint256 _targetHF,
@@ -54,6 +56,7 @@ contract MakerProtectionContract is GhostBuffer {
         spotter = ISpotter(_spotter);
         cdpManager = ICdpManager(_cdpManager);
         daiJoin = IDaiJoin(_daiJoin);
+        gemJoin = IJoin(_gemJoin);
         cdpId = _cdpId;
         triggerHF = _triggerHF;
         targetHF = _targetHF;
@@ -115,24 +118,16 @@ contract MakerProtectionContract is GhostBuffer {
 
         uint256 toReclaim = totalUsed;
         if (toReclaim > 0) {
-            if (mechanism == Mechanism.CollateralInjection) {
-                cdpManager.frob(cdpId, -int256(toReclaim), 0);
-                // Funds are now in the vat's gem bucket for this contract
-                // We need to draw them out to the buffer
-                // (This usually requires a join exit Call)
-                _exitGem(toReclaim);
+            if (mechanism == Mechanism.RepayDebt) {
+                _reclaimDebt(toReclaim);
             } else {
-                // For RepayDebt, to "reclaim" means drawing debt back out
-                // This might be risky if the vault is just barely healthy
-                bytes32 ilk = cdpManager.ilks(cdpId);
-                (, uint256 rate, , , ) = vat.ilks(ilk);
-                uint256 dart = (toReclaim * 1e27) / rate;
-                cdpManager.frob(cdpId, 0, int256(dart));
-                // DAI is now in the urn, borrower would need to draw it? 
-                // Actually, the contract should draw it to its balance.
-                _exitDai(toReclaim);
+                _reclaimCollateral(toReclaim);
             }
-            totalUsed -= toReclaim;
+        }
+
+        uint256 remainingERC20 = asset.balanceOf(address(this));
+        if (remainingERC20 > 0) {
+            asset.transfer(underwriterPool, remainingERC20);
         }
     }
 
@@ -170,6 +165,17 @@ contract MakerProtectionContract is GhostBuffer {
      * @dev Strategy-facing method: Draws debt back from Maker to the buffer.
      */
     function reclaimDebt(uint256 amount) external onlyActiveStrategy {
+        _reclaimDebt(amount);
+    }
+
+    /**
+     * @dev Strategy-facing method: Withdraws collateral from Maker to the buffer.
+     */
+    function reclaimCollateral(uint256 amount) external onlyActiveStrategy {
+        _reclaimCollateral(amount);
+    }
+
+    function _reclaimDebt(uint256 amount) internal {
         require(mechanism == Mechanism.RepayDebt, "Not RepayDebt mechanism");
         require(amount <= totalUsed, "Amount exceeds repaid debt");
 
@@ -181,37 +187,28 @@ contract MakerProtectionContract is GhostBuffer {
         // 1. Borrow from CDP
         cdpManager.frob(cdpId, 0, int256(dart));
         
-        // 2. Withdraw DAI from Vat to this contract
+        // 2. Withdraw DAI from Vat to the underwriterPool
         _exitDai(amount);
         
         totalUsed -= amount;
         emit Reclaimed(amount);
     }
 
-    /**
-     * @dev Strategy-facing method: Withdraws collateral from Maker to the buffer.
-     */
-    function reclaimCollateral(uint256 amount) external onlyActiveStrategy {
-        // Here we could add a health check if we want extra safety against bad strategies
-        
+    function _reclaimCollateral(uint256 amount) internal {
         cdpManager.frob(cdpId, -int256(amount), 0);
         _exitGem(amount);
         
-        // Note: Collateral might not be the 'asset' itself (e.g. WETH vs DAI)
-        // For the underwriter to get it, it stays in the buffer or is transferred by strategy
         emit Reclaimed(amount);
     }
 
     function _exitGem(uint256 amount) internal {
-        // Implementation of withdrawing gems from Maker Vat via Join
-        // (Similar to how Alice would withdraw via Proxy)
-        // Simplified for prototype:
-        // asset.transferFromVault...
-        // In real Maker, this would involve vat.hope(join) and join.exit(address(this), amount)
+        vat.hope(address(gemJoin));
+        gemJoin.exit(underwriterPool, amount);
     }
 
     function _exitDai(uint256 amount) internal {
-        // Similar to _exitGem but for DAI
+        vat.hope(address(daiJoin));
+        daiJoin.exit(underwriterPool, amount);
     }
 
     function getHealthFactor() public view returns (uint256) {
@@ -350,8 +347,8 @@ contract MakerProtectionContract is GhostBuffer {
                 require(false, "Join failed");
             }
         } else {
-            asset.approve(address(daiJoin), amount);
-            IGemJoin(address(daiJoin)).join(urn, amount);
+            asset.approve(address(gemJoin), amount);
+            gemJoin.join(urn, amount);
         }
 
         cdpManager.frob(cdpId, int256(amount), 0);

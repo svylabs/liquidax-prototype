@@ -32,6 +32,7 @@ contract GhostBuffer is ReentrancyGuard {
     Strategy public immutable strategy;
     uint256 public protectionExpiry;
     address public activeStrategy;
+    address public underwriterPool; // Primary pool for recovery
 
     uint256 public totalPremium; 
     uint256 public totalBuffer;
@@ -139,6 +140,10 @@ contract GhostBuffer is ReentrancyGuard {
 
         if (underwriterBufferContribution[msg.sender] == 0) {
             underwritersList.push(msg.sender);
+        }
+
+        if (underwriterPool == address(0)) {
+            underwriterPool = msg.sender;
         }
 
         underwriterBufferContribution[msg.sender] += amount;

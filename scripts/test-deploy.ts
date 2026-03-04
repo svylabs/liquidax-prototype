@@ -35,7 +35,8 @@ async function main() {
             MCD_VAT,
             MCD_SPOTTER,
             CDP_MANAGER,
-            MCD_JOIN_ETH_A,
+            DAI,           // _daiJoin
+            MCD_JOIN_ETH_A, // _gemJoin
             32092, // cdpId
             ethers.parseUnits("1.1", 18), // trigger
             ethers.parseUnits("1.2", 18), // target

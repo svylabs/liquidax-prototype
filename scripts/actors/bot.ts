@@ -107,7 +107,8 @@ export async function deployProtection(params: DeployProtectionArgs) {
         MCD_VAT,
         MCD_SPOTTER,
         CDP_MANAGER,
-        joinAddr,
+        MCD_JOIN_DAI,    // _daiJoin
+        MCD_JOIN_ETH_A,  // _gemJoin
         cdpId,
         triggerHF,
         targetHF,
