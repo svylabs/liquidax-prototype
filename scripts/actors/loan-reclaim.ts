@@ -13,8 +13,16 @@ export async function reclaimVault(params: ReclaimVaultArgs) {
     const actor = getActor(scenario, actorName);
     if (!actor) throw new Error(`Actor ${actorName} not found in scenario`);
 
-    const protectionAddr = actor.state.protectionAddr;
-    if (!protectionAddr) throw new Error(`Protection address not found for ${actorName}`);
+    let protectionAddr = actor.state?.protectionAddr;
+    if (!protectionAddr) {
+        // Fallback: look for loans owned by this actor
+        const loan = Object.values(scenario.parameters.loans || {}).find((l: any) => l.owner === actorName && l.protectionAddr);
+        if (loan) {
+            protectionAddr = (loan as any).protectionAddr;
+        }
+    }
+
+    if (!protectionAddr) throw new Error(`Protection address not found for ${actorName} in state or loans.`);
 
     const wallet = await getWallet(actor.privateKey);
     log.info(`${actorName} reclaiming vault from ${protectionAddr}...`);

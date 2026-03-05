@@ -6,6 +6,11 @@ import "./interfaces/IVat.sol";
 import "./interfaces/ISpotter.sol";
 import "./interfaces/ICdpManager.sol";
 import "./interfaces/IDaiJoin.sol";
+import "./interfaces/IJoin.sol";
+import "./interfaces/IWETH.sol";
+import "./interfaces/IRecoveryStrategy.sol";
+import "./interfaces/IUnderwriterPool.sol";
+import "hardhat/console.sol";
 
 /**
  * @title MakerProtectionContract
@@ -16,11 +21,13 @@ contract MakerProtectionContract is GhostBuffer {
     ISpotter public immutable spotter;
     ICdpManager public immutable cdpManager;
     IDaiJoin public immutable daiJoin;
+    IGemJoin public immutable gemJoin;
     
     uint256 public immutable cdpId;
     uint256 public immutable triggerHF; // e.g. 1.1e18
     uint256 public immutable targetHF;  // e.g. 1.25e18
-    uint256 public constant EFFICIENCY_CEILING = 1.35 * 1e18; // Reclaim if HF > 1.35
+    bool public immutable useEthJoin;
+    uint256 public constant EFFICIENCY_CEILING = (135 * 1e18) / 100; // Reclaim if HF > 1.35
 
     event RescueExecuted(uint256 hfBefore, uint256 hfAfter, uint256 amount);
     event RebalanceExecuted(uint256 hfBefore, uint256 hfAfter, uint256 amount);
@@ -30,34 +37,241 @@ contract MakerProtectionContract is GhostBuffer {
     constructor(
         address _borrower,
         uint256 _fillDuration,
+        uint256 _protectionDuration,
         uint256 _minimumBuffer,
-        address _dai,
+        address _asset,
         FundingModel _fundingModel,
+        Mechanism _mechanism,
+        Strategy _strategy,
         address _vat,
         address _spotter,
         address _cdpManager,
         address _daiJoin,
+        address _gemJoin,
         uint256 _cdpId,
         uint256 _triggerHF,
-        uint256 _targetHF
-    ) GhostBuffer(_borrower, _fillDuration, _minimumBuffer, _dai, _fundingModel) payable {
+        uint256 _targetHF,
+        bool _useEthJoin,
+        address _protocolTreasury
+    ) GhostBuffer(_borrower, _fillDuration, _protectionDuration, _minimumBuffer, _asset, _fundingModel, _mechanism, _strategy, _protocolTreasury) payable {
         vat = IVat(_vat);
         spotter = ISpotter(_spotter);
         cdpManager = ICdpManager(_cdpManager);
         daiJoin = IDaiJoin(_daiJoin);
+        gemJoin = IGemJoin(_gemJoin);
         cdpId = _cdpId;
         triggerHF = _triggerHF;
         targetHF = _targetHF;
+        useEthJoin = _useEthJoin;
     }
 
-    function protect() external nonReentrant {
+
+    function protect() external {
         uint256 currentHF = getHealthFactor();
         
         if (currentHF < triggerHF) {
-            _injectToTarget(currentHF);
+            _executeRescue(currentHF);
+            triggerBounty(); 
         } else if (currentHF > EFFICIENCY_CEILING) {
             _reclaimToTarget(currentHF);
+            triggerBounty(); 
         }
+    }
+
+    /**
+     * @dev Checks if the vault is healthy enough to exist without the protection capital.
+     */
+    function isHealthyWithoutBuffer() public view returns (bool) {
+        bytes32 ilk = cdpManager.ilks(cdpId);
+        address urn = cdpManager.urns(cdpId);
+        (uint256 ink, uint256 art) = vat.urns(ilk, urn);
+        (, uint256 rate, , , ) = vat.ilks(ilk);
+        (, uint256 mat) = spotter.ilks(ilk);
+        if (art == 0) return true;
+
+        uint256 netInk = ink;
+        uint256 netArt = art;
+
+        // Simulate removing the buffer
+        uint256 currentlySupplied = totalUsed; // Amount already in the vault
+        if (mechanism == Mechanism.CollateralInjection) {
+            if (netInk < currentlySupplied) netInk = 0;
+            else netInk -= currentlySupplied;
+        } else {
+            // RepayDebt - removing the buffer means increasing debt
+            // But we need to handle the rate conversion correctly
+            uint256 dart = (currentlySupplied * 1e27) / rate;
+            netArt += dart;
+        }
+
+        uint256 totalCollateralValueRAD = netInk * getCurrentPrice(ilk);
+        uint256 totalDebtValueRAD = netArt * rate;
+        uint256 simulatedHF = (totalCollateralValueRAD * 1e18) / (totalDebtValueRAD * mat / 1e27);
+        
+        return simulatedHF >= targetHF;
+    }
+
+    /**
+     * @dev Allows standard exit if the vault is healthy without the buffer at expiry.
+     */
+    function exit() external nonReentrant {
+        require(isExpired(), "Not expired");
+        require(isHealthyWithoutBuffer(), "Vault not healthy enough for standard exit");
+
+        uint256 toReclaim = totalUsed;
+        if (toReclaim > 0) {
+            if (mechanism == Mechanism.RepayDebt) {
+                _reclaimDebt(toReclaim);
+            } else {
+                _reclaimCollateral(toReclaim);
+            }
+        }
+
+        uint256 remainingERC20 = asset.balanceOf(address(this));
+        if (remainingERC20 > 0) {
+            asset.transfer(underwriterPool, remainingERC20);
+        }
+    }
+
+    function _handleEmergencyExit(address recoveryStrategy, bytes calldata data) internal override {
+        bytes32 ilk = cdpManager.ilks(cdpId);
+        address urn = cdpManager.urns(cdpId);
+        (uint256 ink, uint256 art) = vat.urns(ilk, urn);
+        (, uint256 rate, , , ) = vat.ilks(ilk);
+        (,, uint256 spot,,) = vat.ilks(ilk);
+        
+        // Safety check: (ink - d_ink) * spot >= art * rate * 1.05
+        uint256 minInk = (art * rate * 105) / (spot * 100);
+        uint256 collateralAvailable = ink > minInk ? ink - minInk : 0;
+        uint256 debtReclaimable = mechanism == Mechanism.RepayDebt ? totalUsed : 0;
+        uint256 priceRay = getCurrentPrice(ilk);
+
+        IRecoveryStrategy strategyContract = IRecoveryStrategy(recoveryStrategy);
+        address collateralToken = useEthJoin ? address(0) : address(gemJoin.gem());
+
+        uint256 colBefore = collateralToken == address(0) ? address(this).balance : IERC20(collateralToken).balanceOf(address(this));
+        uint256 debtBefore = asset.balanceOf(address(this));
+
+        // 1. Recover assets (Debt/Collateral) back to this contract first
+        strategyContract.recover(
+            address(this), 
+            collateralAvailable, 
+            debtReclaimable, 
+            priceRay,
+            data
+        );
+
+        uint256 colAfter = collateralToken == address(0) ? address(this).balance : IERC20(collateralToken).balanceOf(address(this));
+        uint256 debtAfter = asset.balanceOf(address(this));
+
+        uint256 actualCol = colAfter > colBefore ? colAfter - colBefore : 0;
+        uint256 actualDebt = debtAfter > debtBefore ? debtAfter - debtBefore : 0;
+
+        // 2. Distribute recovered amounts (can go to bot, underwriters, etc.)
+        strategyContract.distributeRecoveredAmounts(
+            address(this),
+            msg.sender, // bot
+            actualDebt, 
+            address(asset),
+            actualCol, 
+            collateralToken
+        );
+
+        // 3. Sweep ANY remaining balance in this contract to underwriterPool
+        _sweepRemnant();
+    }
+
+    function _sweepRemnant() internal {
+        uint256 remAsset = asset.balanceOf(address(this));
+        if (remAsset > 0) {
+            asset.transfer(underwriterPool, remAsset);
+        }
+        if (address(this).balance > 0) {
+            (bool success, ) = payable(underwriterPool).call{value: address(this).balance}("");
+            // Don't revert on ETH sweep failure to avoid blocking recovery
+        }
+    }
+
+    /**
+     * @dev Strategy-facing method: Draws debt back from Maker to the buffer.
+     */
+    function reclaimDebt(uint256 amount) external onlyActiveStrategy {
+        _reclaimDebt(amount);
+    }
+
+    /**
+     * @dev Strategy-facing method: Withdraws collateral from Maker to the buffer.
+     */
+    function reclaimCollateral(uint256 amount) external onlyActiveStrategy {
+        _reclaimCollateral(amount);
+    }
+
+    function reclaimDebtTo(address to, uint256 amount) external onlyActiveStrategy {
+        _reclaimDebt(to, amount);
+    }
+
+    function reclaimCollateralTo(address to, uint256 amount) external onlyActiveStrategy {
+        _reclaimCollateral(to, amount);
+    }
+
+    function approveUnderwriterPool(address token, uint256 amount) external onlyActiveStrategy {
+        IERC20(token).approve(underwriterPool, amount);
+    }
+
+    function _reclaimDebt(uint256 amount) internal {
+        _reclaimDebt(underwriterPool, amount);
+    }
+
+    function _reclaimDebt(address to, uint256 amount) internal {
+        require(mechanism == Mechanism.RepayDebt, "Not RepayDebt mechanism");
+        require(amount <= totalUsed, "Amount exceeds repaid debt");
+
+        bytes32 ilk = cdpManager.ilks(cdpId);
+        address urn = cdpManager.urns(cdpId);
+        (, uint256 rate, , , ) = vat.ilks(ilk);
+        uint256 dart = (amount * 1e27) / rate;
+
+        // 1. Borrow from CDP
+        cdpManager.frob(cdpId, 0, int256(dart));
+        
+        // 2. Move DAI from Urn to MPC in Vat
+        cdpManager.move(cdpId, address(this), amount * 1e27);
+
+        // 3. Withdraw DAI from Vat to the destination
+        _exitDai(to, amount);
+        
+        totalUsed -= amount;
+        emit Reclaimed(amount);
+    }
+
+    function _reclaimCollateral(uint256 amount) internal {
+        _reclaimCollateral(underwriterPool, amount);
+    }
+
+    function _reclaimCollateral(address to, uint256 amount) internal {
+        cdpManager.frob(cdpId, -int256(amount), 0);
+        cdpManager.flux(cdpId, address(this), amount);
+        _exitGem(to, amount);
+        
+        emit Reclaimed(amount);
+    }
+
+    function _exitGem(uint256 amount) internal {
+        _exitGem(underwriterPool, amount);
+    }
+
+    function _exitGem(address to, uint256 amount) internal {
+        vat.hope(address(gemJoin));
+        gemJoin.exit(to, amount);
+    }
+
+    function _exitDai(uint256 amount) internal {
+        _exitDai(underwriterPool, amount);
+    }
+
+    function _exitDai(address to, uint256 amount) internal {
+        vat.hope(address(daiJoin));
+        daiJoin.exit(to, amount);
     }
 
     function getHealthFactor() public view returns (uint256) {
@@ -73,7 +287,40 @@ contract MakerProtectionContract is GhostBuffer {
         return (totalCollateralValueRAD * 1e18) / (totalDebtValueRAD * mat / 1e27);
     }
 
-    function _injectToTarget(uint256 currentHF) internal {
+    function _executeRescue(uint256 currentHF) internal {
+        if (strategy == Strategy.OneShot) {
+            uint256 amount = totalBuffer - totalUsed;
+            if (amount == 0) return;
+            if (mechanism == Mechanism.CollateralInjection) {
+                _applyCollateral(amount);
+            } else {
+                // For RepayDebt, cap by the actual debt to avoid frob revert
+                bytes32 ilk = cdpManager.ilks(cdpId);
+                address urn = cdpManager.urns(cdpId);
+                (, uint256 art) = vat.urns(ilk, urn);
+                (, uint256 rate, , , ) = vat.ilks(ilk);
+                
+                uint256 dart = (amount * 1e27) / rate;
+                if (dart > art) {
+                    dart = art;
+                    amount = (dart * rate + 1e27 - 1) / 1e27; 
+                }
+                
+                if (amount > 0) {
+                    _applyRepayment(amount);
+                }
+            }
+            emit RescueExecuted(currentHF, getHealthFactor(), amount);
+        } else {
+            if (mechanism == Mechanism.CollateralInjection) {
+                _injectCollateralToTarget(currentHF);
+            } else {
+                _repayDebtToTarget(currentHF);
+            }
+        }
+    }
+
+    function _repayDebtToTarget(uint256 currentHF) internal {
         bytes32 ilk = cdpManager.ilks(cdpId);
         address urn = cdpManager.urns(cdpId);
         (uint256 ink, uint256 art) = vat.urns(ilk, urn);
@@ -101,14 +348,74 @@ contract MakerProtectionContract is GhostBuffer {
         }
 
         if (dart > 0) {
-            _pullFunds(daiToPull);
-            asset.approve(address(daiJoin), daiToPull);
-            daiJoin.join(urn, daiToPull);
-            cdpManager.frob(cdpId, 0, -int256(dart));
-            
-            emit Injected(daiToPull);
+            _applyRepayment(daiToPull);
             emit RescueExecuted(currentHF, getHealthFactor(), daiToPull);
         }
+    }
+
+    function _injectCollateralToTarget(uint256 currentHF) internal {
+        bytes32 ilk = cdpManager.ilks(cdpId);
+        address urn = cdpManager.urns(cdpId);
+        
+        (uint256 ink, uint256 art) = vat.urns(ilk, urn);
+        (, uint256 rate, , , ) = vat.ilks(ilk);
+        (, uint256 mat) = spotter.ilks(ilk);
+        uint256 priceRay = getCurrentPrice(ilk);
+        
+        if (art == 0) return;
+
+        uint256 totalDebtValueRAD = art * rate;
+        uint256 targetCollateralValueRAD = (targetHF * (totalDebtValueRAD * mat / 1e27)) / 1e18;
+        
+        uint256 currentColValueRAD = ink * priceRay;
+        
+        if (currentColValueRAD >= targetCollateralValueRAD) return;
+        
+        uint256 deficitRAD = targetCollateralValueRAD - currentColValueRAD;
+        uint256 gemToInject = deficitRAD / priceRay;
+        
+        uint256 available = totalBuffer - totalUsed;
+        if (gemToInject > available) gemToInject = available;
+
+        if (gemToInject > 0) {
+            _applyCollateral(gemToInject);
+            emit RescueExecuted(currentHF, getHealthFactor(), gemToInject);
+        }
+    }
+
+    function _applyRepayment(uint256 amount) internal {
+        _pullFunds(amount);
+        address urn = cdpManager.urns(cdpId);
+        bytes32 ilk = cdpManager.ilks(cdpId);
+        (, uint256 rate, , , ) = vat.ilks(ilk);
+        uint256 dart = (amount * 1e27) / rate;
+        
+        asset.approve(address(daiJoin), amount);
+        daiJoin.join(urn, amount);
+        cdpManager.frob(cdpId, 0, -int256(dart));
+        emit Injected(amount);
+    }
+
+    function _applyCollateral(uint256 amount) internal {
+        _pullFunds(amount);
+        address urn = cdpManager.urns(cdpId);
+        if (useEthJoin) {
+            IWETH(address(asset)).withdraw(amount);
+            // Using raw call for robustness across different join versions
+            (bool success, bytes memory data) = address(daiJoin).call{value: amount}(abi.encodeWithSignature("join(address)", urn));
+            if (!success) {
+                if (data.length > 0) {
+                    assembly { revert(add(data, 32), mload(data)) }
+                }
+                require(false, "Join failed");
+            }
+        } else {
+            asset.approve(address(gemJoin), amount);
+            gemJoin.join(urn, amount);
+        }
+
+        cdpManager.frob(cdpId, int256(amount), 0);
+        emit Injected(amount);
     }
 
     function _reclaimToTarget(uint256 currentHF) internal {

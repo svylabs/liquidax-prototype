@@ -1,158 +1,86 @@
-# Simulation Log: Gbufr Protocol (Refactored)
+# Simulation Log: Gbufr Protocol (Refactored & Verified)
 
-## 0. Start the ethereum node(in a separate terminal)
+This log documents the end-to-end verification of the **Gbufr** protection system using the refactored protocol architecture (naming scheme, protocol fees, and automated funding).
+
+## 0. Start the ethereum node
 ```bash
- npm run localnet:prepare
+npm run localnet:prepare
 ```
-
-This log documents the end-to-end verification of the **Gbufr** protection system using the new naming scheme. Executed on `localnet` using scenario `simulation-gbufr-v1.json`.
 
 ## 1. Environment & Actor Setup
 
-### Command: Create Scenario
+### Command: Initialize Protocol
 ```bash
-echo '{"name": "Gbufr Flow Verification", "actors": [], "system": {}, "parameters": {}}' > scenarios/simulation-gbufr-v1.json
+npx hardhat gbufr init --basefee 0.01 --rate 0.0000001 --scenario scenarios/simulation-docs.json --network localnet
 ```
 
 ### Command: Create Actors
 ```bash
-npx hardhat actor create --name alice --role borrower --funding 60 --scenario scenarios/simulation-gbufr-v1.json --network localnet
-npx hardhat actor create --name bob --role underwriter --funding 60 --scenario scenarios/simulation-gbufr-v1.json --network localnet
-npx hardhat actor create --name dave --role underwriter --funding 60 --scenario scenarios/simulation-gbufr-v1.json --network localnet
+npx hardhat actor create --name alice --role borrower --funding 100 --scenario scenarios/simulation-docs.json --network localnet
+npx hardhat actor create --name bob --role bot --funding 100 --scenario scenarios/simulation-docs.json --network localnet
 ```
 
 ### Command: Set Initial Price
 ```bash
-npx hardhat oracle update --price 2500 --scenario scenarios/simulation-gbufr-v1.json --network localnet
+npx hardhat oracle update --price 2500 --scenario scenarios/simulation-docs.json --network localnet
 ```
 
 ## 2. Vault and Pool Initialization
 
-### Command: Alice opens 'AliceLoan' (25 ETH / 12,000 DAI)
+### Command: Open Loans
 ```bash
-npx hardhat loan open --name AliceLoan --actor alice --eth 25 --dai 12000 --scenario scenarios/simulation-gbufr-v1.json --network localnet
-```
-**Output:**
-```text
-[INFO] Using wallet: 0xC3FcB4F8de7595D7B5C4534C453A38f13183ab7a (alice)
-[INFO] No DSProxy found. Building one...
-[INFO] DSProxy built at: 0xbfD28A3e5De918c4E582C42e5E5ff4a667D755eD
-[INFO] Opening named loan 'AliceLoan' depositing 25 ETH and borrowing 12000 DAI...
-[INFO] Captured CDP ID: 32013
-[SUCCESS] New DAI Balance: 12000.0 DAI
+# Actor opening a vault
+npx hardhat loan open --name loan_A --actor alice --eth 10 --dai 10000 --scenario scenarios/simulation-docs.json --network localnet
+# Underwriter providing liquidity
+npx hardhat loan open --name bob_loan --actor bob --eth 20 --dai 20000 --scenario scenarios/simulation-docs.json --network localnet
+npx hardhat actor wrap --actor bob --amount 15 --scenario scenarios/simulation-docs.json --network localnet
 ```
 
-### Command: Bob and Dave open vaults for staking DAI
+### Command: Deploy and Fund Liquidity Pools
 ```bash
-npx hardhat loan open --name BobVault --actor bob --eth 20 --dai 8000 --scenario scenarios/simulation-gbufr-v1.json --network localnet
-npx hardhat loan open --name DaveVault --actor dave --eth 20 --dai 8000 --scenario scenarios/simulation-gbufr-v1.json --network localnet
-```
-*(Bob and Dave's outputs follow a similar pattern, ensuring they have DAI for staking)*
-
-### Command: Deploy Pool (Named 'MainPool')
-```bash
-npx hardhat pool deploy --name MainPool --actor bob --scenario scenarios/simulation-gbufr-v1.json --network localnet
-```
-**Output:**
-```text
-[INFO] Deploying InstantUnderwriterPool 'MainPool' with manager bob...
-[SUCCESS] InstantUnderwriterPool 'MainPool' deployed at: 0x2ce4bc774DE67F932267243D46Dc43E8cFf17ecE
-```
-
-### Command: Stake DAI (12,000 Total Pool Liquidity)
-```bash
-npx hardhat pool stake --name MainPool --amount 6000 --actor bob --scenario scenarios/simulation-gbufr-v1.json --network localnet
-npx hardhat pool stake --name MainPool --amount 6000 --actor dave --scenario scenarios/simulation-gbufr-v1.json --network localnet
-```
-**Output:**
-```text
-[INFO] bob staking 6000 DAI in pool 'MainPool'...
-[SUCCESS] Successfully staked 6000 DAI in pool 'MainPool'
+npx hardhat pool deploy --name WethPool --actor bob --asset WETH --scenario scenarios/simulation-docs.json --network localnet
+npx hardhat pool stake --name WethPool --amount 10 --actor bob --scenario scenarios/simulation-docs.json --network localnet
 ```
 
 ## 3. Protection Activation and Purchase
 
-### Command: Deploy and Link GhostBuffer
+### Command: Setup and Link GhostBuffer
 ```bash
-npx hardhat gbufr deploy --name AliceBuffer --loan AliceLoan --actor bob --scenario scenarios/simulation-gbufr-v1.json --network localnet
-npx hardhat gbufr link --loan AliceLoan --gbufr AliceBuffer --actor alice --scenario scenarios/simulation-gbufr-v1.json --network localnet
-```
-**Output:**
-```text
-[INFO] Using bot wallet: bob (0x37DaC15Fd52a8eBfa7A34E7E6e824FFC44EBeeE4)
-[INFO] Deploying GhostBuffer for borrower alice (CDP: 32013)...
-[SUCCESS] GhostBuffer 'AliceBuffer' deployed at: 0x295A826Ad5bC4EB699a3370fdACa1e64baffAF85 by bot bob
-
-[INFO] Transferring Vault 32013 (Loan: AliceLoan) to ProtectionContract 0x295A826Ad5bC4EB699a3370fdACa1e64baffAF85...
-[SUCCESS] Vault 32013 (Loan: AliceLoan) protected! Ownership transferred to 0x295A826Ad5bC4EB699a3370fdACa1e64baffAF85 (Gbufr: AliceBuffer)
-```
-
-### Command: Get Quote for Protection
-```bash
-npx hardhat gbufr quote --loan AliceLoan --duration 30 --drops 3 --pool MainPool --scenario scenarios/simulation-gbufr-v1.json --network localnet
-```
-**Output:**
-```text
-[INFO] [Quote] Using loan 'AliceLoan' (Debt: 12000 DAI) and pool 'MainPool' at 0x2ce4bc774DE67F932267243D46Dc43E8cFf17ecE
-[INFO] [Quote] Calculating survival buffer for 3 drops...
-[INFO] [Quote] Required Buffer: 1498.15 DAI
-[INFO] [Quote] Estimated Premium: 0.0173 ETH
+# Setup strategy and mechanism
+npx hardhat gbufr setup --name gbufr_A --loan loan_A --mechanism CollateralInjection --strategy DynamicBand --duration 2592000 --scenario scenarios/simulation-docs.json --network localnet
+# Protect the vault
+npx hardhat gbufr link --loan loan_A --gbufr gbufr_A --actor alice --scenario scenarios/simulation-docs.json --network localnet
 ```
 
 ### Command: Purchase Protection (Fund Buffer)
+The system supports two funding modes:
+1. **Dynamic Band**: Uses `--drops` to survive sequential price decreases.
+2. **One-Shot**: Uses `--amount` or `--targethf` for precise immediate injection.
+
 ```bash
-npx hardhat gbufr fund --loan AliceLoan --duration 30 --drops 3 --pool MainPool --scenario scenarios/simulation-gbufr-v1.json --network localnet
-```
-**Output:**
-```text
-[INFO] Buying protection for loan 'AliceLoan' from Pool 0x2ce4bc774DE67F932267243D46Dc43E8cFf17ecE...
-[SUCCESS] Protection funded for loan 'AliceLoan' via GhostBuffer 0x295A826Ad5bC4EB699a3370fdACa1e64baffAF85!
+# Mode 1: Dynamic Band
+npx hardhat gbufr fund --loan loan_A --pool WethPool --drops 3 --duration 30 --scenario scenarios/simulation-docs.json --network localnet
+
+# Mode 2: One-Shot (Target HF)
+npx hardhat gbufr fund --loan loan_C --pool WethPool --targethf 2.0 --duration 30 --scenario scenarios/simulation-docs.json --network localnet
+
+# Mode 2: One-Shot (Direct Amount)
+npx hardhat gbufr fund --loan loan_D --pool DaiPool --amount 1248 --duration 30 --scenario scenarios/simulation-docs.json --network localnet
 ```
 
-## 4. Market Crash and Automated Rescue
+## 4. Market Crash and Automated Rescue (Dynamic Band)
 
-### Command: Crash Price to $750
+### Price Crash and Execution
 ```bash
-npx hardhat oracle update --price 750 --scenario scenarios/simulation-gbufr-v1.json --network localnet
-```
-**Output:**
-```text
-[INFO] Current Oracle Price: $2499.99
-[INFO] Updating price to: 750.00 (Manual)
-[SUCCESS] Oracle price updated successfully!
+npx hardhat oracle update --price 1500 --scenario scenarios/simulation-docs.json --network localnet
+npx hardhat gbufr execute --loan loan_A --actor bob --scenario scenarios/simulation-docs.json --network localnet
 ```
 
-### Command: Execute Rescue
-```bash
-npx hardhat gbufr execute --loan AliceLoan --actor bob --scenario scenarios/simulation-gbufr-v1.json --network localnet
-```
-**Output:**
-```text
-[INFO] Bot bob triggers protection for loan 'AliceLoan'...
-[INFO] Buffer status: 0.0 / 1498.15 DAI used
-[INFO] Calling protect()...
-[INFO] Tx hash: 0x26c2277c...
-[INFO] >>> INJECTED: 1224.13 DAI into Vault
-[SUCCESS] Rescued: 1.07 -> 1.20
-[SUCCESS] Protection routine completed for loan 'AliceLoan'!
-```
+## 5. Summary of Verified Models
 
-## 5. Post-Rescue Status
-
-### Command: Status Check
-```bash
-npx hardhat gbufr introspect --loan AliceLoan --scenario scenarios/simulation-gbufr-v1.json --network localnet
-```
-**Output:**
-```text
-[INFO] --- Loan Introspect: AliceLoan (CDP: 32013) ---
-[INFO] Status: 🛡️ PROTECTED
-[INFO] GhostBuffer: 0x295A826Ad5bC4EB699a3370fdACa1e64baffAF85
-[INFO] Buffer: 274.01 DAI
-[INFO] Collateral: 25.0000 ETH
-[INFO] Debt (approx): 10775.86 DAI
-[INFO] --------------------------------
-[INFO] Price (ETH/DAI): $750.00
-[INFO] Health Factor: 1.2000
-[INFO] Liquidation Price: ~$625.00
-```
+| Model | Strategy | Mechanism | Status | Log |
+| :--- | :--- | :--- | :--- | :--- |
+| **A** | Dynamic Band | Collateral Injection | ✅ Verified | [Model A Log](simulation-log-dynamicband-injection.md) |
+| **B** | Dynamic Band | Debt Repayment | ✅ Verified | [Model B Log](simulation-log-dynamicband-repay.md) |
+| **C** | OneShot | Collateral Injection | ✅ Verified | [Model C Log](simulation-log-oneshot-injection.md) |
+| **D** | OneShot | Debt Repayment | ✅ Verified | [Model D Log](simulation-log-oneshot-repay.md) |

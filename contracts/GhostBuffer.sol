@@ -3,6 +3,11 @@ pragma solidity ^0.8.20;
 
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import "hardhat/console.sol";
+
+interface IProtocolTreasuryForBuffer {
+    function payoutBounty(address bot) external;
+}
 
 /**
  * @title GhostBuffer
@@ -13,23 +18,39 @@ import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
  */
 contract GhostBuffer is ReentrancyGuard {
     enum FundingModel { FillOrKill, Instant }
+    enum Mechanism { CollateralInjection, RepayDebt }
+    enum Strategy { DynamicBand, OneShot }
     
     address public immutable borrower;
     uint256 public immutable fillDuration;
+    uint256 public immutable protectionDuration;
     uint256 public immutable minimumBuffer;
     uint256 public immutable activationDeadline;
     IERC20 public immutable asset;
     FundingModel public immutable fundingModel;
+    Mechanism public immutable mechanism;
+    Strategy public immutable strategy;
+    uint256 public protectionExpiry;
+    address public activeStrategy;
+    address public underwriterPool; // Primary pool for recovery
 
     uint256 public totalPremium; 
     uint256 public totalBuffer;
     bool public isActivated;
+    uint256 public protocolFeeAmount; // ETH held for protocol fees
+    bool public protocolFeePaid;
+    address public protocolTreasury;
 
     mapping(address => uint256) internal underwriterBufferContribution;
     mapping(address => uint256) public premiumClaimed;
     address[] public underwritersList;
     uint256 public totalUsed;
     uint256 public targetAmount; // The intended buffer capacity
+
+    modifier onlyActiveStrategy() {
+        require(msg.sender == activeStrategy, "Only active strategy");
+        _;
+    }
 
     error BufferNotActivated();
     error InsufficientBuffer();
@@ -39,26 +60,71 @@ contract GhostBuffer is ReentrancyGuard {
     event Withdrawn(address indexed underwriter, uint256 amount);
     event PremiumIncreased(uint256 addition);
     event PremiumClaimed(address indexed underwriter, uint256 amount);
+    event DebugPay(address indexed caller, address indexed treasury, uint256 amount, uint256 balance);
+
 
     constructor(
         address _borrower,
         uint256 _fillDuration,
+        uint256 _protectionDuration,
         uint256 _minimumBuffer,
         address _asset,
-        FundingModel _fundingModel
+        FundingModel _fundingModel,
+        Mechanism _mechanism,
+        Strategy _strategy,
+        address _protocolTreasury
     ) payable {
         require(_borrower != address(0), "Invalid borrower");
+        require(_protocolTreasury != address(0), "Invalid treasury");
         require(_fillDuration > 0, "Duration must be > 0");
         require(_minimumBuffer > 0, "Min buffer must be > 0");
 
         borrower = _borrower;
         fillDuration = _fillDuration;
+        protectionDuration = _protectionDuration;
         minimumBuffer = _minimumBuffer;
         activationDeadline = block.timestamp + _fillDuration;
         asset = IERC20(_asset);
         fundingModel = _fundingModel;
-        totalPremium = msg.value;
+        mechanism = _mechanism;
+        strategy = _strategy;
+        
+        protocolTreasury = _protocolTreasury;
         targetAmount = _minimumBuffer;
+    }
+
+    /**
+     * @dev Allows anyone to top up the protocol fee bucket.
+     */
+    function topupProtocolFee() external payable {
+        protocolFeeAmount += msg.value;
+    }
+
+    /**
+     * @dev Allows the treasury to collect the protocol fee.
+     */
+    function triggerBounty() internal {
+        console.log("GhostBuffer: triggerBounty to", msg.sender);
+        if (protocolTreasury != address(0)) {
+            try IProtocolTreasuryForBuffer(protocolTreasury).payoutBounty(msg.sender) {
+                console.log("GhostBuffer: bounty payout SUCCESS");
+            } catch {
+                console.log("GhostBuffer: bounty payout FAILED (caught)");
+                emit DebugPay(address(this), protocolTreasury, 0, 0); 
+            }
+        }
+    }
+
+    /**
+     * @dev Allows the protocol to withdraw collected ETH fees (legacy/manual).
+     */
+    function withdrawProtocolFees(address payable treasury) external {
+        // Restricted to borrower or protocol admin in a real system
+        require(msg.sender == borrower, "Only borrower"); 
+        uint256 balance = protocolFeeAmount;
+        protocolFeeAmount = 0;
+        (bool success, ) = treasury.call{value: balance}("");
+        require(success, "Fee transfer failed");
     }
 
     /**
@@ -76,6 +142,10 @@ contract GhostBuffer is ReentrancyGuard {
             underwritersList.push(msg.sender);
         }
 
+        if (underwriterPool == address(0)) {
+            underwriterPool = msg.sender;
+        }
+
         underwriterBufferContribution[msg.sender] += amount;
         totalBuffer += amount;
         
@@ -88,6 +158,7 @@ contract GhostBuffer is ReentrancyGuard {
 
     function _activate() internal {
         isActivated = true;
+        protectionExpiry = block.timestamp + protectionDuration;
         emit Activated(totalBuffer);
     }
 
@@ -99,6 +170,10 @@ contract GhostBuffer is ReentrancyGuard {
         require(block.timestamp <= activationDeadline, "Funding period over");
         require(totalBuffer >= minimumBuffer, "Minimum buffer not met");
         _activate();
+    }
+
+    function isExpired() public view returns (bool) {
+        return isActivated && block.timestamp >= protectionExpiry;
     }
 
     /**
@@ -172,6 +247,22 @@ contract GhostBuffer is ReentrancyGuard {
     }
 
     /**
+     * @dev Allows underwriters to recover funds via a strategy if the vault is stressed at expiry.
+     */
+    function emergencyExit(address recoveryStrategy, bytes calldata data) external nonReentrant {
+        require(isExpired(), "Protection not yet expired");
+        require(recoveryStrategy != address(0), "Invalid strategy");
+        
+        activeStrategy = recoveryStrategy;
+        _handleEmergencyExit(recoveryStrategy, data);
+        activeStrategy = address(0);
+    }
+
+    function _handleEmergencyExit(address recoveryStrategy, bytes calldata data) internal virtual {
+        // To be implemented by derived contracts (e.g. MakerProtectionContract)
+    }
+
+    /**
      * @dev Allows authorized entities to return capital to the buffer.
      */
     function reclaim(uint256 amount) external payable nonReentrant {
@@ -205,14 +296,13 @@ contract GhostBuffer is ReentrancyGuard {
     }
 
     /**
-     * @dev Fallback to accept ETH for premiums.
+     * @dev Fallback to accept ETH.
      */
     receive() external payable {
         if (msg.sender == borrower) {
             totalPremium += msg.value;
             emit PremiumIncreased(msg.value);
-        } else {
-            revert("Only borrower can send ETH for premium");
         }
+        // Allow other sources (e.g. WETH withdrawal) to send ETH without increasing premium
     }
 }

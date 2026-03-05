@@ -79,9 +79,7 @@ export async function introspectLoan(params: IntrospectArgs) {
         const asset = await ethers.getContractAt(IERC20_ABI, assetAddr, wallet);
         const bal = await asset.balanceOf(protectionAddr);
         bufferBalance = ethers.formatEther(bal);
-
-        if (assetAddr.toLowerCase() === DAI.toLowerCase()) assetSymbol = "DAI";
-        else assetSymbol = "ASSET";
+        assetSymbol = await asset.symbol();
     }
 
     log.info(`--- Loan Introspect: ${loanName} (CDP: ${cdpId}) ---`);

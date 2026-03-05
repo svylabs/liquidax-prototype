@@ -18,13 +18,28 @@ interface DeployProtectionArgs {
     actor?: string;
     scenario: string;
     model?: string;
+    mechanism?: string;
+    strategy?: string;
     duration?: string;
     minBuffer?: string;
+    fee?: string;
 }
 
 export async function deployProtection(params: DeployProtectionArgs) {
     const { ethers } = require("hardhat");
-    const { name: gbufrName, loan: loanName, ratio: targetRatio = "200", actor: botName, scenario: scenarioPath, model = "FillOrKill", duration, minBuffer: minBufferIn } = params;
+    const {
+        name: gbufrName,
+        loan: loanName,
+        ratio: targetRatio = "1.2",
+        actor: botName,
+        scenario: scenarioPath,
+        model = "Instant",
+        mechanism = "RepayDebt",
+        strategy = "DynamicBand",
+        duration,
+        minBuffer: minBufferIn,
+        fee: manualFee
+    } = params;
 
     if (!gbufrName || !loanName || !scenarioPath) {
         throw new Error("Missing gbufr name, loan name or scenario path");
@@ -59,45 +74,60 @@ export async function deployProtection(params: DeployProtectionArgs) {
 
     log.info(`Deploying GhostBuffer for borrower ${borrowerName} (CDP: ${cdpId})...`);
 
-    const fillDuration = duration ? Number(duration) : 3600 * 24 * 7;
+    const protectionDuration = duration ? Number(duration) * 86400 : 3600 * 24 * 30;
+    const fillDuration = 3600 * 24 * 7;
     const minBuffer = minBufferIn ? ethers.parseEther(minBufferIn) : ethers.parseEther("1000");
     const fundingModel = model === "Instant" ? 1 : 0;
+    const mechanismType = mechanism === "CollateralInjection" ? 0 : 1;
+    const strategyType = strategy === "OneShot" ? 1 : 0;
 
-    // Mapping 200% CR logic to HF for CLI compatibility
-    // targetRatio is e.g. "200" for 200%
-    // If targetRatio = 200, targetHF = 1.33? No, Maker mat is usually 1.5. 
-    // Let's stick to explicit HF for now or simple mapping.
-    // If user provides ratio=200, we'll use targetHF = 1.2 for now as in narration.
-    const targetHF = ethers.parseUnits("1.2", 18);
+    const assetAddr = mechanism === "CollateralInjection" ? WETH : DAI;
+    const joinAddr = mechanism === "CollateralInjection" ? MCD_JOIN_ETH_A : MCD_JOIN_DAI;
+
+    const targetHF = ethers.parseUnits(targetRatio, 18);
     const triggerHF = ethers.parseUnits("1.1", 18);
 
     const ProtectionFactory = await ethers.getContractFactory("MakerProtectionContract", botWallet);
 
+    const protocolTreasury = (scenario.system && scenario.system.treasury) || ethers.ZeroAddress;
+
+    const balance = await ethers.provider.getBalance(botWallet.address);
+    log.info(`Deployer: ${botWallet.address}, Balance: ${ethers.formatEther(balance)} ETH`);
+    log.info(`Args: borrower=${borrower.address}, fillDuration=${fillDuration}, protectionDuration=${protectionDuration}, minBuffer=${ethers.formatEther(minBuffer)}, asset=${assetAddr}, model=${fundingModel}, mech=${mechanismType}, strat=${strategyType}, vat=${MCD_VAT}, spot=${MCD_SPOTTER}, cdpMgr=${CDP_MANAGER}, join=${joinAddr}, cdpId=${cdpId}, trigger=${ethers.formatEther(triggerHF)}, target=${ethers.formatEther(targetHF)}, useEthJoin=${mechanism === "CollateralInjection"}, treasury=${protocolTreasury}`);
+
     const protection = await ProtectionFactory.deploy(
         borrower.address,
         fillDuration,
+        protectionDuration,
         minBuffer,
-        DAI,
+        assetAddr,
         fundingModel,
+        mechanismType,
+        strategyType,
         MCD_VAT,
         MCD_SPOTTER,
         CDP_MANAGER,
-        MCD_JOIN_DAI,
+        MCD_JOIN_DAI,    // _daiJoin
+        MCD_JOIN_ETH_A,  // _gemJoin
         cdpId,
         triggerHF,
-        targetHF
+        targetHF,
+        false, // Force useEthJoin to false as we're using WETH and 0x2f0b responds to GemJoin
+        protocolTreasury
     );
     await protection.waitForDeployment();
     const protectionAddr = await protection.getAddress();
 
-    log.success(`GhostBuffer '${gbufrName}' deployed at: ${protectionAddr} by bot ${botName || "default"}`);
+    log.success(`GhostBuffer '${gbufrName}' setup at: ${protectionAddr}`);
 
     const { updateNamedEntity } = require("./actor-utils");
     updateNamedEntity(scenarioPath, "gbufrs", gbufrName, {
         address: protectionAddr,
         borrower: borrowerName,
+        mechanism,
+        strategy,
         triggerHF: "1.1",
-        targetHF: "1.2"
+        targetHF: targetRatio
     });
 
     return {
@@ -105,8 +135,10 @@ export async function deployProtection(params: DeployProtectionArgs) {
         actor: botName || "default",
         borrower: borrowerName,
         cdpId,
+        mechanism,
+        strategy,
         triggerHF: "1.1",
-        targetHF: "1.2",
+        targetHF: targetRatio,
         txHash: protection.deploymentTransaction()?.hash
     };
 }
@@ -234,6 +266,10 @@ export async function topup(params: TopupArgs) {
     const ethBal = await ethers.provider.getBalance(wallet.address);
     log.info(`Wallet ETH balance: ${ethers.formatEther(ethBal)} ETH`);
 
+    const gbufrName = loan.gbufrName;
+    const gbufr = scenario.parameters.gbufrs?.[gbufrName];
+    const mechanism = gbufr?.mechanism || "RepayDebt";
+
     log.info(`Attaching protection at ${protectionAddr}...`);
     const protection = await ethers.getContractAt([
         "function protect()",
@@ -243,28 +279,34 @@ export async function topup(params: TopupArgs) {
 
     const used = await (protection as any).totalUsed();
     const total = await (protection as any).totalBuffer();
-    log.info(`Buffer status: ${ethers.formatEther(used)} / ${ethers.formatEther(total)} DAI used`);
+    const symbol = mechanism === "CollateralInjection" ? "WETH" : "DAI";
+    log.info(`Buffer status: ${ethers.formatEther(used)} / ${ethers.formatEther(total)} ${symbol} used`);
 
     log.info(`Calling protect()...`);
-    const protectionPlus = await ethers.getContractAt([
+    const calldata = protection.interface.encodeFunctionData("protect", []);
+    log.info(`Encoded calldata: ${calldata}`);
+
+    const tx = await (protection as any).protect({
+        gasLimit: 8_000_000
+    });
+    log.info(`Tx hash: ${tx.hash}`);
+    const receipt = await tx.wait();
+
+    const eventIface = new ethers.Interface([
         "event RescueExecuted(uint256 hfBefore, uint256 hfAfter, uint256 amount)",
         "event RebalanceExecuted(uint256 hfBefore, uint256 hfAfter, uint256 amount)",
         "event Injected(uint256 amount)",
         "event Reclaimed(uint256 amount)"
-    ], protectionAddr, wallet);
-
-    const tx = await (protection as any).protect({ gasLimit: 8_000_000 });
-    log.info(`Tx hash: ${tx.hash}`);
-    const receipt = await tx.wait();
+    ]);
 
     let acted = false;
     for (const l of receipt.logs) {
         try {
-            const parsed = (protectionPlus as any).interface.parseLog(l);
+            const parsed = eventIface.parseLog(l);
             if (parsed?.name === "RescueExecuted") {
                 const { hfBefore, hfAfter, amount } = parsed.args;
                 log.success(`Rescued: ${ethers.formatEther(hfBefore)} -> ${ethers.formatEther(hfAfter)}`);
-                log.info(`Amount injected: ${ethers.formatEther(amount)} DAI`);
+                log.info(`Amount injected: ${ethers.formatEther(amount)} ${symbol}`);
                 acted = true;
             } else if (parsed?.name === "RebalanceExecuted") {
                 const { hfBefore, hfAfter, amount } = parsed.args;
@@ -272,7 +314,7 @@ export async function topup(params: TopupArgs) {
                 log.info(`Amount reclaimed: ${ethers.formatEther(amount)}`);
                 acted = true;
             } else if (parsed?.name === "Injected") {
-                log.info(`>>> INJECTED: ${ethers.formatEther(parsed.args.amount)} DAI into Vault`);
+                log.info(`>>> INJECTED: ${ethers.formatEther(parsed.args.amount)} ${symbol} into Vault`);
             } else if (parsed?.name === "Reclaimed") {
                 log.info(`<<< RECLAIMED: ${ethers.formatEther(parsed.args.amount)} from Vault`);
             }
@@ -288,6 +330,26 @@ export async function topup(params: TopupArgs) {
     return {
         txHash: tx.hash
     };
+}
+
+export async function topupProtocolFee(params: { gbufr: string, amount: string, actor?: string, scenario: string }) {
+    const { ethers } = require("hardhat");
+    const { gbufr: gbufrName, amount, actor: actorName, scenario: scenarioPath } = params;
+
+    const scenario = loadScenario(scenarioPath);
+    const gbufr = scenario.parameters.gbufrs?.[gbufrName];
+    if (!gbufr) throw new Error(`GhostBuffer ${gbufrName} not found`);
+
+    const wallet = actorName ? await getWallet(getActor(scenario, actorName)?.privateKey) : await getWallet();
+
+    log.info(`Topping up protocol fee for ${gbufrName} at ${gbufr.address} with ${amount} ETH...`);
+    const buffer = await ethers.getContractAt(["function topupProtocolFee() payable"], gbufr.address, wallet);
+
+    const tx = await buffer.topupProtocolFee({ value: ethers.parseEther(amount) });
+    await tx.wait();
+
+    log.success(`Successfully topped up protoocl fee!`);
+    return { txHash: tx.hash };
 }
 
 interface ComputeTopupArgs {
@@ -380,6 +442,76 @@ export async function computeTopup(params: ComputeTopupArgs) {
     };
 }
 
+export async function exitProtection(params: { loan: string, scenario: string, actor?: string }) {
+    const { ethers } = require("hardhat");
+    const { loan: loanName, scenario: scenarioPath, actor: actorName } = params;
+
+    const scenario = loadScenario(scenarioPath);
+    const loan = scenario.parameters.loans?.[loanName];
+    if (!loan) throw new Error(`Loan '${loanName}' not found`);
+
+    const bufferAddr = loan.protectionAddr;
+    if (!bufferAddr) throw new Error(`No protection linked to loan ${loanName}`);
+
+    let wallet;
+    if (actorName) {
+        const actor = getActor(scenario, actorName);
+        wallet = await getWallet(actor?.privateKey);
+    } else {
+        wallet = await getWallet();
+    }
+
+    const protection = await ethers.getContractAt("MakerProtectionContract", bufferAddr, wallet);
+
+    const expired = await protection.isExpired();
+    if (!expired) {
+        const expiry = await protection.protectionExpiry();
+        const now = Math.floor(Date.now() / 1000);
+        log.info(`Protection not yet expired. Expiry in ${Number(expiry) - now} seconds.`);
+        return { success: false, reason: "Not expired" };
+    }
+
+    const healthy = await protection.isHealthyWithoutBuffer();
+    if (!healthy) {
+        log.info("Vault is NOT healthy enough for standard exit. Use emergency-exit strategy.");
+        return { success: false, reason: "Not healthy" };
+    }
+
+    log.info(`Exiting protection for loan ${loanName}...`);
+    const tx = await protection.exit();
+    await tx.wait();
+    log.success(`Successfully exited protection for loan ${loanName}`);
+    return { success: true };
+}
+
+export async function emergencyExit(params: { loan: string, strategy: string, data?: string, scenario: string, actor?: string }) {
+    const { ethers } = require("hardhat");
+    const { loan: loanName, strategy: strategyName, data = "0x", scenario: scenarioPath, actor: actorName } = params;
+
+    const scenario = loadScenario(scenarioPath);
+    const loan = scenario.parameters.loans?.[loanName];
+    const bufferAddr = loan?.protectionAddr;
+    if (!bufferAddr) throw new Error(`No protection linked to loan ${loanName}`);
+
+    const strategyAddr = scenario.system?.strategies?.[strategyName] || strategyName;
+
+    let wallet;
+    if (actorName) {
+        const actor = getActor(scenario, actorName);
+        wallet = await getWallet(actor?.privateKey);
+    } else {
+        wallet = await getWallet();
+    }
+
+    const protection = await ethers.getContractAt("MakerProtectionContract", bufferAddr, wallet);
+
+    log.info(`Triggering emergency exit for loan ${loanName} using strategy ${strategyName}...`);
+    const tx = await protection.emergencyExit(strategyAddr, data, { gasLimit: 5_000_000 });
+    await tx.wait();
+    log.success(`Emergency exit triggered for loan ${loanName}`);
+    return { success: true };
+}
+
 export const actions: Record<string, (args: string[]) => Promise<any>> = {
     "deploy-protection": async (args: string[]) => {
         const params = parseArgs(args);
@@ -411,6 +543,24 @@ export const actions: Record<string, (args: string[]) => Promise<any>> = {
         return computeTopup({
             loan: params.loan,
             scenario: params.scenario
+        });
+    },
+    "exit": async (args: string[]) => {
+        const params = parseArgs(args);
+        return exitProtection({
+            loan: params.loan,
+            scenario: params.scenario,
+            actor: params.actor
+        });
+    },
+    "emergency-exit": async (args: string[]) => {
+        const params = parseArgs(args);
+        return emergencyExit({
+            loan: params.loan,
+            strategy: params.strategy,
+            data: params.data,
+            scenario: params.scenario,
+            actor: params.actor
         });
     }
 };

@@ -9,11 +9,14 @@ interface PoolArgs {
     amount?: string;
     duration?: string;
     buffer?: string;
+    loan?: string;
+    gbufr?: string;
+    treasury?: string;
 }
 
-export async function deployPool(params: PoolArgs) {
+export async function deployPool(params: PoolArgs & { asset?: string, treasury?: string }) {
     const { ethers } = require("hardhat");
-    const { actor: actorName, scenario: scenarioPath, name: poolName } = params;
+    const { actor: actorName, scenario: scenarioPath, name: poolName, asset: assetName = "DAI", treasury: treasuryAddr } = params;
     if (!poolName) throw new Error("Pool name required");
 
     const scenario = loadScenario(scenarioPath);
@@ -21,22 +24,24 @@ export async function deployPool(params: PoolArgs) {
     if (!actor) throw new Error(`Actor ${actorName} not found`);
 
     const wallet = await getWallet(actor.privateKey);
-    log.info(`Deploying InstantUnderwriterPool '${poolName}' with manager ${actorName}...`);
+    log.info(`Deploying InstantUnderwriterPool '${poolName}' with manager ${actorName} for asset ${assetName}...`);
 
-    const { MCD_VAT, MCD_SPOTTER } = require("../../test/addresses");
+    const { MCD_VAT, MCD_SPOTTER, DAI, WETH } = require("../../test/addresses");
+    const assetAddr = assetName === "WETH" ? WETH : DAI;
+
     const PoolFactory = await ethers.getContractFactory("InstantUnderwriterPool", wallet);
-    const pool = await PoolFactory.deploy(actor.address, DAI, MCD_VAT, MCD_SPOTTER);
+    const pool = await PoolFactory.deploy(actor.address, assetAddr, MCD_VAT, MCD_SPOTTER);
     await pool.waitForDeployment();
     const poolAddr = await pool.getAddress();
 
-    // Set sane pricing params: 0.01 ETH base, 0 duration, 15% APR, 80% optimal, 30% surge
-    const baseRate = ethers.parseEther("0.01");
-    const durationRate = 0n;
+    // Set sane pricing params: 15% APR, 80% optimal, 30% surge
     const poolAPR = 1500n;
     const optimalUtilization = 8000n;
     const surgeAPR = 30000n;
 
-    await pool.setPricingParams(baseRate, durationRate, poolAPR, optimalUtilization, surgeAPR);
+    const protocolTreasury = treasuryAddr || (scenario.system && scenario.system.treasury) || ethers.ZeroAddress;
+
+    await pool.setPricingParams(poolAPR, optimalUtilization, surgeAPR, protocolTreasury);
 
     log.success(`InstantUnderwriterPool '${poolName}' deployed at: ${poolAddr}`);
 
@@ -69,16 +74,20 @@ export async function stakeInPool(params: PoolArgs) {
 
     const wallet = await getWallet(actor?.privateKey);
     const pool = await ethers.getContractAt("InstantUnderwriterPool", poolAddr, wallet);
-    const dai = await ethers.getContractAt(IERC20_ABI, DAI, wallet);
+
+    const assetAddr = await pool.asset();
+    const asset = await ethers.getContractAt(IERC20_ABI, assetAddr, wallet);
 
     const stakeAmount = ethers.parseEther(amount);
-    log.info(`${actorName} staking ${amount} DAI in pool '${poolName}'...`);
+    const stakeSymbol = await asset.symbol();
+    log.info(`${actorName} staking ${amount} ${stakeSymbol} in pool '${poolName}'...`);
 
-    await dai.approve(poolAddr, stakeAmount);
+    await asset.approve(poolAddr, stakeAmount);
     const tx = await pool.deposit(stakeAmount);
     await tx.wait();
 
-    log.success(`Successfully staked ${amount} DAI in pool '${poolName}'`);
+    const successSymbol = await asset.symbol();
+    log.success(`Successfully staked ${amount} ${successSymbol} in pool '${poolName}'`);
 }
 
 export async function buyProtectionFromPool(params: PoolArgs) {
@@ -92,21 +101,43 @@ export async function buyProtectionFromPool(params: PoolArgs) {
     if (!actor) throw new Error(`Actor ${actorName} not found`);
 
     const poolAddr = scenario.parameters.pools ? scenario.parameters.pools[poolName] : scenario.parameters.poolAddr;
-    const bufferAddr = actor.state.protectionAddr;
+
+    let bufferAddr = params.buffer;
+    if (!bufferAddr && params.loan) {
+        const loan = scenario.parameters.loans?.[params.loan];
+        if (loan) bufferAddr = loan.protectionAddr;
+    }
+    if (!bufferAddr && params.gbufr) {
+        const gbufr = scenario.parameters.gbufrs?.[params.gbufr];
+        if (gbufr) bufferAddr = gbufr.address;
+    }
+    if (!bufferAddr) bufferAddr = actor.state.protectionAddr;
+
     if (!poolAddr) throw new Error(`Pool '${poolName}' address not found in scenario`);
-    if (!bufferAddr) throw new Error(`Protection address not found for ${actorName}`);
+    if (!bufferAddr) throw new Error(`Protection address not found for ${params.loan || params.gbufr || actorName}`);
 
     const wallet = await getWallet(actor.privateKey);
     const pool = await ethers.getContractAt("InstantUnderwriterPool", poolAddr, wallet);
 
     const amountWei = ethers.parseEther(amount);
     const durSec = Number(duration);
+    const drops = 3n; // Default for simulation
 
-    const price = await pool.getPrice(amountWei, durSec);
-    log.info(`Price for ${amount} DAI buffer over ${duration}s is ${ethers.formatEther(price)} ETH`);
+    const [protocolFee, price] = await pool.getPrice(amountWei, durSec);
+    const assetAddr = await pool.asset();
+    const dai = await ethers.getContractAt(IERC20_ABI, assetAddr, wallet);
+
+    const symbol = await dai.symbol();
+    log.info(`Underwriter Premium: ${ethers.formatEther(price)} ${symbol}, Protocol Fee: ${ethers.formatEther(protocolFee)} ETH`);
 
     log.info(`${actorName} purchasing protection from pool '${poolName}'...`);
-    const tx = await pool.requestLiquidity(amountWei, durSec, bufferAddr, { value: price });
+    log.info(`Approving ${ethers.formatEther(price)} for premium...`);
+    await (await dai.approve(poolAddr, price)).wait();
+
+    log.info(`Pushing lease fee: ${ethers.formatEther(protocolFee)} ETH`);
+    const tx = await pool.requestLiquidity(amountWei, durSec, drops, bufferAddr, {
+        value: protocolFee
+    });
     await tx.wait();
 
     log.success(`Protection purchased from '${poolName}' and GhostBuffer funded!`);

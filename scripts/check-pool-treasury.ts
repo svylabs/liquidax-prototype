@@ -1,0 +1,1 @@
+import { ethers } from 'hardhat'; async function main() { const pool = await ethers.getContractAt('InstantUnderwriterPool', '0x968D5566eEA9523f4a75c5E165d27f2c71EcF3A6'); console.log('Treasury:', await pool.protocolTreasury()); } main();

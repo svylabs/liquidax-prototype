@@ -5,12 +5,23 @@ import "./interfaces/IVat.sol";
 import "./interfaces/ISpotter.sol";
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import "./GhostBuffer.sol";
+import "./interfaces/IUnderwriterPool.sol";
+import "hardhat/console.sol";
+ 
+interface IProtocolTreasury {
+    function collectFee(address ghostBuffer, uint256 duration, uint256 drops) external payable;
+    function governance() external view returns (address);
+}
+
+interface IProtocolGovernance {
+    function calculateFee(uint256 duration) external view returns (uint256);
+}
 
 /**
  * @title InstantUnderwriterPool
  * @dev Underwriter Pool with instant liquidity and a pricing function. Underwriters set pricing parameters. Borrowers specify collateral/duration, contract prices and deploys to GhostBuffer, and manages premium distribution to stakers.
  */
-contract InstantUnderwriterPool is ReentrancyGuard {
+contract InstantUnderwriterPool is ReentrancyGuard, IUnderwriterPool {
     // --- Pool State ---
     address public immutable manager;
     IERC20 public immutable asset;
@@ -22,11 +33,10 @@ contract InstantUnderwriterPool is ReentrancyGuard {
     mapping(address => uint256) public shares;
     uint256 public deployedFunds;
     mapping(address => uint256) public bufferBalances;
+    address public protocolTreasury; // Now acts as Treasury + Governance link
 
     // --- Pricing Parameters ---
     struct PricingParams {
-        uint256 baseRate;           // Flat setup fee (e.g. 0.01 ETH)
-        uint256 durationRate;       // Protocol Fee per second (Wad)
         uint256 poolAPR;            // Underwriter APR (basis points, e.g. 1500 = 15%)
         uint256 optimalUtilization; // Kink point (e.g. 8000 for 80%)
         uint256 surgeAPR;           // APR multiplier after kink (e.g. 20000 = 2x)
@@ -37,7 +47,7 @@ contract InstantUnderwriterPool is ReentrancyGuard {
     event Staked(address indexed user, uint256 amount, uint256 sharesMinted);
     event Unstaked(address indexed user, uint256 amount, uint256 sharesBurned);
     event InstantLiquidity(address indexed borrower, address indexed buffer, uint256 amount, uint256 duration, uint256 price);
-    event PricingParamsUpdated(uint256 baseRate, uint256 durationRate, uint256 poolAPR);
+    event PricingParamsUpdated(uint256 poolAPR);
     event PremiumDistributed(uint256 amount);
 
     constructor(address _manager, address _asset, address _vat, address _spotter) {
@@ -85,25 +95,41 @@ contract InstantUnderwriterPool is ReentrancyGuard {
 
     // --- Pricing Parameter Management ---
     function setPricingParams(
-        uint256 _baseRate, 
-        uint256 _durationRate,
         uint256 _poolAPR,
         uint256 _optimalUtilization,
-        uint256 _surgeAPR
+        uint256 _surgeAPR,
+        address _protocolTreasury
     ) external {
         require(msg.sender == manager, "Only manager");
-        pricingParams = PricingParams(_baseRate, _durationRate, _poolAPR, _optimalUtilization, _surgeAPR);
-        emit PricingParamsUpdated(_baseRate, _durationRate, _poolAPR);
+        pricingParams = PricingParams(_poolAPR, _optimalUtilization, _surgeAPR);
+        protocolTreasury = _protocolTreasury;
+        emit PricingParamsUpdated(_poolAPR);
     }
 
     // --- Instant Liquidity Offer ---
-    function requestLiquidity(uint256 collateral, uint256 duration, address buffer) external nonReentrant payable {
-        require(collateral > 0 && duration > 0, "Invalid params");
-        require(buffer != address(0), "Invalid buffer");
-        uint256 price = getPrice(collateral, duration);
+    /**
+     * @dev Request liquidity for a vault. 
+     * Now collects both underwriter premium (Asset) and protocol fee (ETH) in one call.
+     */
+    function requestLiquidity(uint256 collateral, uint256 duration, uint256 drops, address buffer) external payable {
+        console.log("Pool: requestLiquidity for", buffer);
+        console.log("Pool: collateral", collateral);
+        console.log("Pool: duration", duration);
+        console.log("Pool: msg.value", msg.value);
+
+        (uint256 fee, uint256 premium) = getPrice(collateral, duration);
+        console.log("Pool: getPrice fee", fee);
+        console.log("Pool: getPrice premium", premium);
         
-        // Premium is still in ETH for this prototype
-        require(msg.value >= price, "Insufficient payment");
+        // 1. Push Protocol Fee (ETH) to Treasury
+        if (protocolTreasury != address(0) && fee > 0) {
+            console.log("Pool: pushing to treasury", protocolTreasury);
+            IProtocolTreasury(protocolTreasury).collectFee{value: fee}(buffer, duration, drops);
+        }
+
+        // 2. Collect Underwriter Premium (Asset - e.g. DAI/WETH)
+        asset.transferFrom(msg.sender, address(this), premium);
+        
         require(asset.balanceOf(address(this)) >= collateral, "Insufficient pool liquidity");
         
         // Deploy collateral to GhostBuffer
@@ -112,79 +138,136 @@ contract InstantUnderwriterPool is ReentrancyGuard {
         
         asset.approve(buffer, collateral);
         GhostBuffer(payable(buffer)).deposit(collateral);
-        
-        // Distribute premium to stakers
-        distributePremium(price);
-        emit InstantLiquidity(msg.sender, buffer, collateral, duration, price);
-        
-        // Refund excess payment
-        if (msg.value > price) {
-            (bool success, ) = payable(msg.sender).call{value: msg.value - price}("");
-            require(success, "Refund failed");
+
+        // If strategy is OneShot, execute protection immediately
+        if (GhostBuffer(payable(buffer)).strategy() == GhostBuffer.Strategy.OneShot) {
+            (bool success, ) = buffer.call(abi.encodeWithSignature("protect()"));
+            // Best-effort immediate action
         }
+        
+        distributePremium(premium);
+        emit InstantLiquidity(msg.sender, buffer, collateral, duration, premium);
     }
 
-    /**
-     * @dev Calculates the precise amount needed to survive N drops between HF 1.10 and 1.15.
-     * Logic: Injection = (0.05 * Debt) / (Price * LTV_Threshold).
-     */
     function calculateSurvivalBuffer(
         uint256 _debt, 
-        uint256, // _price (ignored for fixed-drop debt repayment)
-        uint256, // _ltvThreshold (ignored)
-        uint256 _drops
+        uint256 _price, 
+        uint256 _ltvThreshold, 
+        uint256 _drops,
+        bool _isInjection
     ) public pure returns (uint256 totalNeeded) {
         uint256 remainingDebt = _debt;
-        // Each drop requires repaying ~4.35% of remaining debt to restore HF from 1.10 to 1.15
+        uint256 currentPrice = _price;
+        
         for (uint256 i = 0; i < _drops; i++) {
-            uint256 injection = (remainingDebt * 5) / 115;
-            totalNeeded += injection;
-            remainingDebt -= injection;
+            if (_isInjection) {
+                if (currentPrice == 0 || _ltvThreshold == 0) return 0;
+                uint256 injection = (_debt * 500 * 1e27) / (currentPrice * _ltvThreshold);
+                totalNeeded += injection;
+            } else {
+                uint256 injection = (remainingDebt * 5) / 115;
+                totalNeeded += injection;
+                remainingDebt -= injection;
+            }
+            currentPrice = (currentPrice * 90) / 100;
         }
     }
 
     // --- Pricing Function ---
-    function getPrice(uint256 amount, uint256 duration) public view returns (uint256) {
-        PricingParams memory p = pricingParams;
+    /**
+     * @dev Returns (protocolFeeETH, underwriterPremiumAsset).
+     */
+    function getPrice(uint256 amount, uint256 duration) public view returns (uint256 protocolFee, uint256 underwriterPremium) {
+        // 1. Calculate Protocol Fee (ETH) via Treasury/Governance link
+        if (protocolTreasury != address(0)) {
+            try IProtocolTreasury(protocolTreasury).governance() returns (address gov) {
+                try IProtocolGovernance(gov).calculateFee(duration) returns (uint256 f) {
+                    protocolFee = f;
+                } catch {
+                    protocolFee = 0.01 ether; // Fallback
+                }
+            } catch {
+                protocolFee = 0.01 ether; // Fallback
+            }
+        }
 
-        // 1. Calculate Applicable APR
+        // 2. Calculate Underwriter Premium (Asset)
+        PricingParams memory p = pricingParams;
         uint256 utilization = (totalAssets() == 0) ? 0 : (deployedFunds * 10000) / totalAssets();
         uint256 effectiveAPR = p.poolAPR;
         
         if (utilization > p.optimalUtilization) {
-            // Apply surge multiplier (scaled by 10000)
             effectiveAPR = (effectiveAPR * p.surgeAPR) / 10000;
         }
 
-        // 2. Pro-rata Premium
-        // Protocol Fee = Duration * dailyRate (we'll keep it as secondRate for precision)
-        uint256 protocolFee = (p.durationRate * duration);
-
-        // Underwriter Premium = (Amount * APR * Duration) / (365 days * 10000)
-        uint256 underwriterPremium = (amount * effectiveAPR * duration) / (365 days * 10000);
-        
-        uint256 totalDAI = protocolFee + underwriterPremium;
-        
-        // Convert DAI to ETH using Spotter price
-        // Price = (spot * mat) / par (in Ray)
-        (, , uint256 spot, , ) = vat.ilks(ILK);
-        (, uint256 mat) = spotter.ilks(ILK);
-        uint256 par = spotter.par();
-        uint256 priceRay = (spot * mat) / par; // USD per ETH
-        
-        // Premium (ETH) = Premium (DAI) / Price (USD/ETH)
-        // premiumWei = (totalDAI * 1e27) / priceRay
-        uint256 premiumETH = (totalDAI * 1e27) / priceRay;
-        
-        return p.baseRate + premiumETH;
+        underwriterPremium = (amount * effectiveAPR * duration) / (365 days * 10000);
     }
 
-    // --- Premium Distribution ---
     function distributePremium(uint256 amount) internal {
-        // For simplicity, add to pool balance (pro-rata for stakers on withdrawal)
-        // More complex logic can be added for instant distribution
         emit PremiumDistributed(amount);
     }
 
+    /**
+     * @dev Reclaims funds from an emergency recovery event and distributes bot reward.
+     */
+    function distributeRecovery(
+        address buffer,
+        address bot, 
+        uint256 amount, 
+        uint256 collateralAmount, 
+        address collateralAsset,
+        uint256 collateralPrice
+    ) external override nonReentrant {
+        // 1. Calculate Total Value
+        uint256 colValue = (collateralAmount * collateralPrice) / 1e27;
+        uint256 totalValue = amount + colValue;
+
+        // 2. Bot gets 0.5% (5/1000)
+        uint256 botRewardValue = (totalValue * 5) / 1000;
+        
+        uint256 botDebtReward = 0;
+        uint256 botColReward = 0;
+
+        if (collateralAmount > 0) {
+            botColReward = (botRewardValue * 1e27) / collateralPrice;
+            if (botColReward > collateralAmount) botColReward = collateralAmount;
+            
+            if (collateralAsset != address(0)) {
+                IERC20(collateralAsset).transferFrom(buffer, address(this), collateralAmount);
+                if (botColReward > 0) {
+                    IERC20(collateralAsset).transfer(bot, botColReward);
+                }
+            }
+        }
+
+        if (amount > 0) {
+            asset.transferFrom(buffer, address(this), amount);
+        }
+
+        uint256 botRewardValueInCol = (botColReward * collateralPrice) / 1e27;
+        if (botRewardValueInCol < botRewardValue) {
+            botDebtReward = botRewardValue - botRewardValueInCol;
+            if (botDebtReward > amount) botDebtReward = amount;
+            if (botDebtReward > 0) {
+                asset.transfer(bot, botDebtReward);
+            }
+        }
+
+        // 3. Accounting
+        uint256 netAssetRecovered = amount >= botDebtReward ? amount - botDebtReward : 0;
+        
+        uint256 toReclaim = netAssetRecovered;
+        if (toReclaim > bufferBalances[msg.sender]) {
+            toReclaim = bufferBalances[msg.sender];
+        }
+
+        if (toReclaim > deployedFunds) {
+            toReclaim = deployedFunds;
+        }
+
+        deployedFunds -= toReclaim;
+        bufferBalances[msg.sender] -= toReclaim;
+    }
+ 
     receive() external payable {}
 }

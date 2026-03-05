@@ -1,0 +1,1 @@
+import { ethers } from 'hardhat'; async function main() { const treasury = await ethers.getContractAt('ProtocolTreasury', '0x598A4AAB90823eE903737DcA76f750D7da2ab9FD'); console.log('Gov in Treasury:', await treasury.governance()); } main();
