@@ -9,6 +9,7 @@ interface IEthJoin {
 }
 
 interface IGemJoin {
+    function gem() external view returns (address);
     function join(address, uint) external;
     function exit(address, uint) external;
     function vat() external view returns (address);

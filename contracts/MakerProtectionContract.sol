@@ -27,7 +27,7 @@ contract MakerProtectionContract is GhostBuffer {
     uint256 public immutable triggerHF; // e.g. 1.1e18
     uint256 public immutable targetHF;  // e.g. 1.25e18
     bool public immutable useEthJoin;
-    uint256 public constant EFFICIENCY_CEILING = 1.35 * 1e18; // Reclaim if HF > 1.35
+    uint256 public constant EFFICIENCY_CEILING = (135 * 1e18) / 100; // Reclaim if HF > 1.35
 
     event RescueExecuted(uint256 hfBefore, uint256 hfAfter, uint256 amount);
     event RebalanceExecuted(uint256 hfBefore, uint256 hfAfter, uint256 amount);
@@ -138,21 +138,22 @@ contract MakerProtectionContract is GhostBuffer {
         address urn = cdpManager.urns(cdpId);
         (uint256 ink, uint256 art) = vat.urns(ilk, urn);
         (, uint256 rate, , , ) = vat.ilks(ilk);
-        (, uint256 mat) = spotter.ilks(ilk);
+        (,, uint256 spot,,) = vat.ilks(ilk);
+        
+        // Safety check: (ink - d_ink) * spot >= art * rate * 1.05
+        uint256 minInk = (art * rate * 105) / (spot * 100);
+        uint256 collateralAvailable = ink > minInk ? ink - minInk : 0;
+        uint256 debtReclaimable = mechanism == Mechanism.RepayDebt ? totalUsed : 0;
         uint256 priceRay = getCurrentPrice(ilk);
 
-        uint256 debtReclaimable = mechanism == Mechanism.RepayDebt ? totalUsed : 0;
-        uint256 safetyFloorHF = 1.05 * 1e18;
-        uint256 totalDebtValueRAD = art * rate;
-        uint256 minCollateralValueRAD = (safetyFloorHF * totalDebtValueRAD * mat / 1e27) / 1e18;
-        uint256 currentCollateralValueRAD = ink * priceRay;
-        uint256 collateralAvailable = currentCollateralValueRAD > minCollateralValueRAD ? 
-            (currentCollateralValueRAD - minCollateralValueRAD) / priceRay : 0;
-
         IRecoveryStrategy strategyContract = IRecoveryStrategy(recoveryStrategy);
+        address collateralToken = useEthJoin ? address(0) : address(gemJoin.gem());
+
+        uint256 colBefore = collateralToken == address(0) ? address(this).balance : IERC20(collateralToken).balanceOf(address(this));
+        uint256 debtBefore = asset.balanceOf(address(this));
 
         // 1. Recover assets (Debt/Collateral) back to this contract first
-        uint256 recoveryValue = strategyContract.recover(
+        strategyContract.recover(
             address(this), 
             collateralAvailable, 
             debtReclaimable, 
@@ -160,16 +161,19 @@ contract MakerProtectionContract is GhostBuffer {
             data
         );
 
+        uint256 colAfter = collateralToken == address(0) ? address(this).balance : IERC20(collateralToken).balanceOf(address(this));
+        uint256 debtAfter = asset.balanceOf(address(this));
+
+        uint256 actualCol = colAfter > colBefore ? colAfter - colBefore : 0;
+        uint256 actualDebt = debtAfter > debtBefore ? debtAfter - debtBefore : 0;
+
         // 2. Distribute recovered amounts (can go to bot, underwriters, etc.)
-        // We track local balances before and after if we want total precision, 
-        // but for high level we pass the totals.
-        address collateralToken = useEthJoin ? address(0) : address(asset);
         strategyContract.distributeRecoveredAmounts(
             address(this),
             msg.sender, // bot
-            debtReclaimable > 0 ? totalUsed : 0, 
+            actualDebt, 
             address(asset),
-            collateralAvailable, 
+            actualCol, 
             collateralToken
         );
 
@@ -230,7 +234,10 @@ contract MakerProtectionContract is GhostBuffer {
         // 1. Borrow from CDP
         cdpManager.frob(cdpId, 0, int256(dart));
         
-        // 2. Withdraw DAI from Vat to the destination
+        // 2. Move DAI from Urn to MPC in Vat
+        cdpManager.move(cdpId, address(this), amount * 1e27);
+
+        // 3. Withdraw DAI from Vat to the destination
         _exitDai(to, amount);
         
         totalUsed -= amount;
@@ -243,6 +250,7 @@ contract MakerProtectionContract is GhostBuffer {
 
     function _reclaimCollateral(address to, uint256 amount) internal {
         cdpManager.frob(cdpId, -int256(amount), 0);
+        cdpManager.flux(cdpId, address(this), amount);
         _exitGem(to, amount);
         
         emit Reclaimed(amount);

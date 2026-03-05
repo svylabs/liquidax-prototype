@@ -211,6 +211,7 @@ contract InstantUnderwriterPool is ReentrancyGuard, IUnderwriterPool {
      * @dev Reclaims funds from an emergency recovery event and distributes bot reward.
      */
     function distributeRecovery(
+        address buffer,
         address bot, 
         uint256 amount, 
         uint256 collateralAmount, 
@@ -232,7 +233,7 @@ contract InstantUnderwriterPool is ReentrancyGuard, IUnderwriterPool {
             if (botColReward > collateralAmount) botColReward = collateralAmount;
             
             if (collateralAsset != address(0)) {
-                IERC20(collateralAsset).transferFrom(msg.sender, address(this), collateralAmount);
+                IERC20(collateralAsset).transferFrom(buffer, address(this), collateralAmount);
                 if (botColReward > 0) {
                     IERC20(collateralAsset).transfer(bot, botColReward);
                 }
@@ -240,7 +241,7 @@ contract InstantUnderwriterPool is ReentrancyGuard, IUnderwriterPool {
         }
 
         if (amount > 0) {
-            asset.transferFrom(msg.sender, address(this), amount);
+            asset.transferFrom(buffer, address(this), amount);
         }
 
         uint256 botRewardValueInCol = (botColReward * collateralPrice) / 1e27;
@@ -258,6 +259,10 @@ contract InstantUnderwriterPool is ReentrancyGuard, IUnderwriterPool {
         uint256 toReclaim = netAssetRecovered;
         if (toReclaim > bufferBalances[msg.sender]) {
             toReclaim = bufferBalances[msg.sender];
+        }
+
+        if (toReclaim > deployedFunds) {
+            toReclaim = deployedFunds;
         }
 
         deployedFunds -= toReclaim;

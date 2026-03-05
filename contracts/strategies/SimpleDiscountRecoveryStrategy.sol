@@ -27,28 +27,32 @@ contract SimpleDiscountRecoveryStrategy is IRecoveryStrategy {
 
         uint256 recoveredSoFar = 0;
 
-        // 1. Borrow back debt (if repay model used)
-        if (debtReclaimable > 0) {
-            uint256 toBorrow = debtReclaimable > totalDeficit ? totalDeficit : debtReclaimable;
-            mpc.reclaimDebtTo(address(mpc), toBorrow);
-            recoveredSoFar += toBorrow;
-        }
-
-        // 2. Take collateral at a total 1% discount if still have deficit
-        if (recoveredSoFar < totalDeficit && collateralAvailable > 0) {
-            uint256 remainingDeficit = totalDeficit - recoveredSoFar;
+        // 1. Take collateral at a total 1% discount first
+        if (collateralAvailable > 0) {
+            uint256 remainingDeficit = totalDeficit;
             
-            // value = amount * price * 0.99
             // amount = (value * 1e27) / (price * 0.99)
-            // Using basis points (99/100)
             uint256 collateralNeeded = (remainingDeficit * 1e27 * 100) / (collateralPrice * 99);
-
             uint256 collateralToTake = collateralNeeded > collateralAvailable ? collateralAvailable : collateralNeeded;
             
             mpc.reclaimCollateralTo(address(mpc), collateralToTake);
             
             uint256 collateralValue = (collateralToTake * collateralPrice) / 1e27;
             recoveredSoFar += collateralValue;
+        }
+
+        // 2. Borrow back remaining debt if possible and if repay model used
+        if (debtReclaimable > 0 && recoveredSoFar < totalDeficit) {
+            uint256 remainingDeficit = totalDeficit - recoveredSoFar;
+            uint256 toBorrow = debtReclaimable > remainingDeficit ? remainingDeficit : debtReclaimable;
+            
+            // This might still revert if vault is too stressed, but we already got the collateral.
+            // For production, we would use a try-catch or health check here.
+            try mpc.reclaimDebtTo(address(mpc), toBorrow) {
+                recoveredSoFar += toBorrow;
+            } catch {
+                // Ignore debt reclamation if vault is not safe enough
+            }
         }
 
         return recoveredSoFar;
@@ -78,6 +82,7 @@ contract SimpleDiscountRecoveryStrategy is IRecoveryStrategy {
 
         // 3. Let the pool handle distribution and accounting
         IUnderwriterPool(underwriterPool).distributeRecovery(
+            buffer,
             bot,
             totalDebtRecovered,
             totalCollateralRecovered,

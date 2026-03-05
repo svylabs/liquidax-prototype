@@ -506,7 +506,7 @@ export async function emergencyExit(params: { loan: string, strategy: string, da
     const protection = await ethers.getContractAt("MakerProtectionContract", bufferAddr, wallet);
 
     log.info(`Triggering emergency exit for loan ${loanName} using strategy ${strategyName}...`);
-    const tx = await protection.emergencyExit(strategyAddr, data);
+    const tx = await protection.emergencyExit(strategyAddr, data, { gasLimit: 5_000_000 });
     await tx.wait();
     log.success(`Emergency exit triggered for loan ${loanName}`);
     return { success: true };

@@ -14,6 +14,7 @@ interface IUnderwriterPool {
      * @param collateralAsset The address of the collateral asset (0x0 for ETH).
      */
     function distributeRecovery(
+        address buffer,
         address bot, 
         uint256 amount, 
         uint256 collateralAmount, 

@@ -58,6 +58,7 @@ contract CollateralWithdrawStrategy is IRecoveryStrategy {
         // 3. Pool distribution (CollateralWithdrawStrategy might have 0 bot fee, 
         // but for consistency we use the same pool method)
         IUnderwriterPool(underwriterPool).distributeRecovery(
+            buffer,
             bot,
             totalDebtRecovered,
             totalCollateralRecovered,

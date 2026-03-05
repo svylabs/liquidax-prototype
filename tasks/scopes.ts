@@ -172,6 +172,15 @@ gbufrScope.task("emergency-exit", "Reclaim capital via strategy if vault is stre
         await emergencyExit(taskArgs);
     });
 
+gbufrScope.task("deploy-strategy", "Deploy a recovery strategy contract")
+    .addParam("name", "Name of the strategy contract (e.g. SimpleDiscountRecoveryStrategy)")
+    .addParam("scenario", "Path to scenario JSON file")
+    .addOptionalParam("actor", "Signer name (optional)")
+    .setAction(async (taskArgs) => {
+        const { deployStrategy } = require("../scripts/actors/deploy-strategy");
+        await deployStrategy(taskArgs);
+    });
+
 // --- Pool Scope ---
 
 poolScope.task("deploy", "Deploy a new InstantUnderwriterPool")

@@ -233,6 +233,7 @@ contract UnderwriterPool is ReentrancyGuard, IUnderwriterPool {
      * @dev Reclaims funds from an emergency recovery event and distributes bot reward.
      */
     function distributeRecovery(
+        address buffer,
         address bot, 
         uint256 amount, 
         uint256 collateralAmount, 
@@ -254,12 +255,12 @@ contract UnderwriterPool is ReentrancyGuard, IUnderwriterPool {
             botColReward = (botRewardValue * 1e27) / collateralPrice;
             if (botColReward > collateralAmount) botColReward = collateralAmount;
             
-            // Collect collateral from msg.sender (MPC)
+            // Collect collateral from buffer
             if (collateralAsset == address(0)) {
                 // ETH: already handled if sent, but here we assume transferFrom if it was WETH.
                 // If it's pure ETH, MPC should have sent it.
             } else {
-                IERC20(collateralAsset).transferFrom(msg.sender, address(this), collateralAmount);
+                IERC20(collateralAsset).transferFrom(buffer, address(this), collateralAmount);
                 // Pay bot
                 if (botColReward > 0) {
                     IERC20(collateralAsset).transfer(bot, botColReward);
@@ -267,9 +268,9 @@ contract UnderwriterPool is ReentrancyGuard, IUnderwriterPool {
             }
         }
 
-        // Collect primary asset from msg.sender (MPC)
+        // Collect primary asset from buffer
         if (amount > 0) {
-            asset.transferFrom(msg.sender, address(this), amount);
+            asset.transferFrom(buffer, address(this), amount);
         }
 
         // If bot reward still remains (col wasn't enough), pay from asset
