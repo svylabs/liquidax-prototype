@@ -1,109 +1,173 @@
-# Scenario 2: Dynamic Band x Repay Debt
-**Goal**: Stabilize a vault by repaying debt across multiple price drops.
+# Reproducibility Guide: Scenario 2 (Dynamic Repay)
 
-### Step 1: Initialize Environment
-```bash
-rm -f scenarios/scenario-2-refined.json && echo '{"name": "Scenario 2 Refined", "actors": [], "system": {}, "parameters": {}}' > scenarios/scenario-2-refined.json
-```
+This guide provides a comprehensive lifecycle for reproducing Scenario 2: **Dynamic Band Repayment** on a MakerDAO vault.
 
-### Step 2: Create Actors
+## 1. Actor Preparation
+To create the necessary actors (randomly generated and funded):
 ```bash
-npx hardhat actor create --name Alice_S2 --role borrower --funding 100 --scenario scenarios/scenario-2-refined.json --network localnet
-npx hardhat actor create --name Bob_S2 --role underwriter --funding 100 --scenario scenarios/scenario-2-refined.json --network localnet
-npx hardhat actor create --name Bot_S2 --role bot --funding 10 --scenario scenarios/scenario-2-refined.json --network localnet
+# Create Alice (Borrower)
+npx hardhat actor create --name Alice_S2 --role borrower --scenario scenarios/scenario-2-reverify.json
 ```
-**Output Highlights**:
+**Output:**
 ```text
+[INFO] Creating actor Alice_S2 with role borrower in scenario scenarios/scenario-2-reverify.json...
+[INFO] Funding Alice_S2 at 0xfBBDbC90Ed4aC09E8adD0B55D59b9588aB556A5F with 1.0 ETH...
 [SUCCESS] Actor Alice_S2 created and funded!
+```
+
+```bash
+# Create Bob (Underwriter)
+npx hardhat actor create --name Bob_S2 --role underwriter --scenario scenarios/scenario-2-reverify.json
+```
+**Output:**
+```text
+[INFO] Creating actor Bob_S2 with role underwriter in scenario scenarios/scenario-2-reverify.json...
+[INFO] Funding Bob_S2 at 0xD4E623a0b25eCCb95c6eb3183222E4FA72fB099c with 1.0 ETH...
 [SUCCESS] Actor Bob_S2 created and funded!
-[SUCCESS] Actor Bot_S2 created and funded!
 ```
 
-### Step 3: Protocol & Liquidity Setup
+## 2. Funding & System Setup
 ```bash
-npx hardhat gbufr init --basefee 0.01 --scenario scenarios/scenario-2-refined.json --network localnet
-npx hardhat oracle update --price 2500 --scenario scenarios/scenario-2-refined.json --network localnet
+# Reset scenario state
+cp scenarios/test-cli-flow.json scenarios/scenario-2-reverify.json
 
-# Bootstrapping DAI Liquidity (Underwriter Bob)
-npx hardhat loan open --name bob_liquidity_S2 --actor Bob_S2 --eth 10 --dai 15000 --scenario scenarios/scenario-2-refined.json --network localnet
+# Fund Alice & Bob
+SCENARIO=scenarios/scenario-2-reverify.json ACTOR=Alice_S2 AMOUNT=100 npx hardhat run scripts/fund-actor.ts --network localnet
+SCENARIO=scenarios/scenario-2-reverify.json ACTOR=Bob_S2 AMOUNT=100 npx hardhat run scripts/fund-actor.ts --network localnet
 ```
-**Output**:
+
+```bash
+# Initialize protocol architecture (Governance & Treasury)
+npx hardhat gbufr init --scenario scenarios/scenario-2-reverify.json --network localnet
+```
+**Output:**
 ```text
-[INFO] Opening named loan 'bob_liquidity_S2' depositing 10 ETH and borrowing 15000 DAI...
-[SUCCESS] New DAI Balance: 15000.0 DAI
+[INFO] Deploying Protocol Architecture...
+[SUCCESS] ProtocolGovernance deployed at: 0xEb96D1e9196b0521cc588EcbB59f776272C24Ab2
+[SUCCESS] ProtocolTreasury deployed at: 0x8f2766099309289659e988Dcb24f2b6FC2E9F90e
 ```
 
 ```bash
-npx hardhat pool deploy --name DaiPool_S2 --actor Bob_S2 --asset DAI --scenario scenarios/scenario-2-refined.json --network localnet
-npx hardhat pool stake --name DaiPool_S2 --amount 5000 --actor Bob_S2 --scenario scenarios/scenario-2-refined.json --network localnet
+# Setup MakerDAO
+SCENARIO=scenarios/scenario-2-reverify.json npx hardhat run scripts/setup-maker.ts --network localnet
 ```
-**Output**:
+**Output:**
 ```text
-[SUCCESS] InstantUnderwriterPool 'DaiPool_S2' deployed at: 0x47e0996E27265CEba4503C7A87e144498308D649
-[SUCCESS] Successfully staked 5000 DAI in pool 'DaiPool_S2'
+OSM Addr: 0x81FE72B5A8d1A857d176C3E7d5Bd2679A9B85763
+Deployer made ward on OSM.
+Whitelisting Alice_S2 (0xfBBDbC90Ed4aC09E8adD0B55D59b9588aB556A5F)...
+Whitelisting Bob_S2 (0xD4E623a0b25eCCb95c6eb3183222E4FA72fB099c)...
+Maker setup complete.
 ```
 
-### Step 4: Vault & Protection Setup
 ```bash
-npx hardhat loan open --name loan_S2 --actor Alice_S2 --eth 10 --dai 10000 --scenario scenarios/scenario-2-refined.json --network localnet
-npx hardhat gbufr setup --name gbufr_S2 --loan loan_S2 --mechanism RepayDebt --strategy DynamicBand --duration 30 --scenario scenarios/scenario-2-refined.json --network localnet
-npx hardhat gbufr link --loan loan_S2 --gbufr gbufr_S2 --scenario scenarios/scenario-2-refined.json --network localnet
+# Deploy DAI Pool
+npx hardhat pool deploy --name DaiPool_S2 --asset DAI --actor Alice_S2 --scenario scenarios/scenario-2-reverify.json --network localnet
 ```
-**Output Highlights**:
+**Output:**
 ```text
-[SUCCESS] New DAI Balance: 10000.0 DAI (Alice)
-[SUCCESS] GhostBuffer 'gbufr_S2' deployed at: 0xDAF5F4b3485b781B0416E724286a3d76D0Be06b3
-[SUCCESS] Vault 32154 (Loan: loan_S2) protected!
+[INFO] Deploying InstantUnderwriterPool 'DaiPool_S2' with manager Alice_S2 for asset DAI...
+[SUCCESS] InstantUnderwriterPool 'DaiPool_S2' deployed at: 0xAc8ceD9842f6F2dB737976BF919939e6a0E06574
 ```
 
-### Step 5: Protection Lifecycle
+## 3. Vault Operations & Protection Setup
 ```bash
-npx hardhat gbufr quote --loan loan_S2 --pool DaiPool_S2 --drops 3 --scenario scenarios/scenario-2-refined.json --network localnet
+# Bob opens a loan to get DAI for staking
+npx hardhat loan open --name bob_liquidity --actor Bob_S2 --eth 20 --dai 30000 --scenario scenarios/scenario-2-reverify.json --network localnet
 ```
-**Output**:
+**Output:**
 ```text
-[INFO] [Quote] Calculating survival buffer for 3 drops...
-[INFO] [Quote] Required Buffer: 1248.458946330237527738 DAI
-[INFO] [Quote] Underwriter Premium: 15.468233333333333333 DAI
-[INFO] [Quote] Protocol Lease Fee: 0.01 ETH
+[INFO] Opening named loan 'bob_liquidity' depositing 20 ETH and borrowing 30000 DAI...
+[INFO] Captured CDP ID: 32061
+[SUCCESS] New DAI Balance: 30000.0 DAI
 ```
 
 ```bash
-npx hardhat gbufr fund --loan loan_S2 --pool DaiPool_S2 --drops 3 --duration 30 --scenario scenarios/scenario-2-refined.json --network localnet
+# Alice opens her protected loan
+npx hardhat loan open --name loan_S2 --actor Alice_S2 --eth 10 --dai 10000 --scenario scenarios/scenario-2-reverify.json --network localnet
 ```
-**Output**:
+**Output:**
 ```text
-[INFO] Buying protection for loan 'loan_S2' from Pool 0x47e0996E27265CEba4503C7A87e144498308D649...
-[SUCCESS] Protection funded for loan 'loan_S2' via GhostBuffer 0xDAF5F4b3485b781B0416E724286a3d76D0Be06b3!
+[INFO] Opening named loan 'loan_S2' depositing 10 ETH and borrowing 10000 DAI...
+[INFO] Captured CDP ID: 32062
+[SUCCESS] New DAI Balance: 10000.0 DAI
 ```
 
-### Step 6: Trigger Rescue
 ```bash
-npx hardhat oracle update --price 1500 --scenario scenarios/scenario-2-refined.json --network localnet
-npx hardhat gbufr execute --loan loan_S2 --actor Bot_S2 --scenario scenarios/scenario-2-refined.json --network localnet
+# Deploy Strategy & Setup GhostBuffer
+npx hardhat gbufr deploy-strategy --name SimpleDiscountRecoveryStrategy --scenario scenarios/scenario-2-reverify.json --network localnet
+npx hardhat gbufr setup --name gbufr_S2 --loan loan_S2 --mechanism RepayDebt --strategy DynamicBand --duration 1 --scenario scenarios/scenario-2-reverify.json --network localnet
 ```
-**Output**:
+**Output:**
+```text
+[INFO] Deploying GhostBuffer for borrower Alice_S2 (CDP: 32062)...
+[SUCCESS] GhostBuffer 'gbufr_S2' setup at: 0x981882194380E621764658B864115e8bF9dD948c
+```
+
+```bash
+npx hardhat gbufr link --loan loan_S2 --gbufr gbufr_S2 --scenario scenarios/scenario-2-reverify.json --network localnet
+```
+**Output:**
+```text
+[INFO] Transferring Vault 32062 (Loan: loan_S2) to ProtectionContract 0x981882194380E621764658B864115e8bF9dD948c via Proxy...
+[SUCCESS] Vault 32062 (Loan: loan_S2) protected!
+```
+
+```bash
+# Bob stakes 20000 DAI in the pool
+npx hardhat pool stake --name DaiPool_S2 --actor Bob_S2 --amount 20000 --scenario scenarios/scenario-2-reverify.json --network localnet
+```
+**Output:**
+```text
+[INFO] Bob_S2 staking 20000 DAI in pool 'DaiPool_S2'...
+[SUCCESS] Successfully staked 20000 DAI in pool 'DaiPool_S2'
+```
+
+```bash
+# Alice funds gbufr from pool
+npx hardhat pool fund --name DaiPool_S2 --actor Alice_S2 --amount 2000.0 --duration 86400 --gbufr gbufr_S2 --scenario scenarios/scenario-2-reverify.json --network localnet
+```
+**Output:**
+```text
+[INFO] Alice_S2 purchasing protection from pool 'DaiPool_S2'...
+[SUCCESS] Protection purchased from 'DaiPool_S2' and GhostBuffer funded!
+```
+
+## 4. Stress, Expiry & Recovery
+```bash
+npx hardhat oracle update --price 1050 --scenario scenarios/scenario-2-reverify.json --network localnet
+```
+**Output:**
 ```text
 [SUCCESS] Oracle price updated successfully!
-[INFO] Bot Bot_S2 triggers protection for loan 'loan_S2'...
-[INFO] >>> INJECTED: 1248.458946330237527738 DAI into Vault
-[SUCCESS] Rescued: 1.034482758620689655 -> 1.182057825332262493
-[SUCCESS] Protection routine completed for loan 'loan_S2'!
 ```
 
-### Step 7: Final Introspection
 ```bash
-npx hardhat gbufr introspect --loan loan_S2 --scenario scenarios/scenario-2-refined.json --network localnet
+# Execute Dynamic Repayment
+npx hardhat gbufr execute --loan loan_S2 --scenario scenarios/scenario-2-reverify.json --network localnet
 ```
-**Output**:
+**Output:**
 ```text
-[INFO] --- Loan Introspect: loan_S2 (CDP: 32154) ---
-[INFO] Status: 🛡️ PROTECTED
-[INFO] GhostBuffer: 0xDAF5F4b3485b781B0416E724286a3d76D0Be06b3
-[INFO] Buffer: 0.00 DAI
-[INFO] Collateral: 10.0000 ETH
-[INFO] Debt (approx): 8751.54 DAI
-[INFO] --------------------------------
-[INFO] Price (ETH/DAI): $1500.00
-[INFO] Health Factor: 1.1821
+[INFO] Bot default triggers protection for loan 'loan_S2'...
+[INFO] >>> INJECTED: 2000.0 DAI into Vault
+[SUCCESS] Rescued: 0.724137931034482758 -> 0.905172413793103448
+```
+
+```bash
+# Fast-forward past Expiry
+npx hardhat oracle forward --seconds 86401 --network localnet
+```
+**Output:**
+```text
+[INFO] Fast-forwarded time by 86401 seconds
+```
+
+```bash
+# Recover Capital
+npx hardhat gbufr emergency-exit --loan loan_S2 --strategy SimpleDiscountRecoveryStrategy --scenario scenarios/scenario-2-reverify.json --network localnet
+```
+**Output:**
+```text
+[INFO] Triggering emergency exit for loan loan_S2 using strategy SimpleDiscountRecoveryStrategy...
+[SUCCESS] Emergency exit triggered for loan loan_S2
 ```

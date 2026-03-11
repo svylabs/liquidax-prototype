@@ -147,7 +147,7 @@ contract MakerProtectionContract is GhostBuffer {
         uint256 priceRay = getCurrentPrice(ilk);
 
         IRecoveryStrategy strategyContract = IRecoveryStrategy(recoveryStrategy);
-        address collateralToken = useEthJoin ? address(0) : address(gemJoin.gem());
+        address collateralToken = useEthJoin ? address(0) : (address(gemJoin) != address(0) ? address(gemJoin.gem()) : address(0));
 
         uint256 colBefore = collateralToken == address(0) ? address(this).balance : IERC20(collateralToken).balanceOf(address(this));
         uint256 debtBefore = asset.balanceOf(address(this));
@@ -401,8 +401,8 @@ contract MakerProtectionContract is GhostBuffer {
         address urn = cdpManager.urns(cdpId);
         if (useEthJoin) {
             IWETH(address(asset)).withdraw(amount);
-            // Using raw call for robustness across different join versions
-            (bool success, bytes memory data) = address(daiJoin).call{value: amount}(abi.encodeWithSignature("join(address)", urn));
+            // MCD_JOIN_ETH_A should be used for ETH
+            (bool success, bytes memory data) = address(gemJoin).call{value: amount}(abi.encodeWithSignature("join(address)", urn));
             if (!success) {
                 if (data.length > 0) {
                     assembly { revert(add(data, 32), mload(data)) }

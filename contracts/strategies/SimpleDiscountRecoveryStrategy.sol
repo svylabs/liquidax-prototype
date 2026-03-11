@@ -47,7 +47,6 @@ contract SimpleDiscountRecoveryStrategy is IRecoveryStrategy {
             uint256 toBorrow = debtReclaimable > remainingDeficit ? remainingDeficit : debtReclaimable;
             
             // This might still revert if vault is too stressed, but we already got the collateral.
-            // For production, we would use a try-catch or health check here.
             try mpc.reclaimDebtTo(address(mpc), toBorrow) {
                 recoveredSoFar += toBorrow;
             } catch {

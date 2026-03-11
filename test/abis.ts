@@ -30,6 +30,7 @@ export const IPROXY_REGISTRY_ABI = [
 
 export const IDS_PROXY_ABI = [
   "function execute(address _target, bytes _data) payable returns (bytes32)",
+  "function owner() view returns (address)",
 ];
 
 // Maker “Proxy Actions” commonly used with DSProxy

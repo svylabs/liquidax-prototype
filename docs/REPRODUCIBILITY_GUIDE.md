@@ -10,7 +10,6 @@ This guide provides a comprehensive set of verified scenarios for testing the Li
 | **Scenario 2** | Dynamic Band | Repay Debt | [repro-scenario-2-dynamic-repay.md](./repro-scenario-2-dynamic-repay.md) |
 | **Scenario 3** | One Shot | Collateral Injection | [repro-scenario-3-oneshot-injection.md](./repro-scenario-3-oneshot-injection.md) |
 | **Scenario 4** | One Shot | Repay Debt | [repro-scenario-4-oneshot-repay.md](./repro-scenario-4-oneshot-repay.md) |
-| **Scenario 5** | Expiry Recovery | Stressed Recovery | [repro-scenario-5-expiry.md](./repro-scenario-5-expiry.md) |
 
 ## Core Principles
 1. **100% CLI Driven**: No background scripts or "magic" setup.

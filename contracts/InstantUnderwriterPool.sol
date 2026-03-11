@@ -239,6 +239,7 @@ contract InstantUnderwriterPool is ReentrancyGuard, IUnderwriterPool {
                 }
             }
         }
+        // revert("DEBUG: before accounting");
 
         if (amount > 0) {
             asset.transferFrom(buffer, address(this), amount);
@@ -257,8 +258,8 @@ contract InstantUnderwriterPool is ReentrancyGuard, IUnderwriterPool {
         uint256 netAssetRecovered = amount >= botDebtReward ? amount - botDebtReward : 0;
         
         uint256 toReclaim = netAssetRecovered;
-        if (toReclaim > bufferBalances[msg.sender]) {
-            toReclaim = bufferBalances[msg.sender];
+        if (toReclaim > bufferBalances[buffer]) {
+            toReclaim = bufferBalances[buffer];
         }
 
         if (toReclaim > deployedFunds) {
@@ -266,7 +267,7 @@ contract InstantUnderwriterPool is ReentrancyGuard, IUnderwriterPool {
         }
 
         deployedFunds -= toReclaim;
-        bufferBalances[msg.sender] -= toReclaim;
+        bufferBalances[buffer] -= toReclaim;
     }
  
     receive() external payable {}

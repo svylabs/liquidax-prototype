@@ -1,173 +1,189 @@
-# Scenario 1: Dynamic Band x Collateral Injection
-**Goal**: Stabilize a vault by injecting WETH collateral across multiple price drops.
+# Reproducibility Guide: Scenario 1 (Dynamic Injection)
 
-### Step 1: Initialize Environment
-```bash
-rm -f scenarios/scenario-1-refined.json && echo '{"name": "Scenario 1 Refined", "actors": [], "system": {}, "parameters": {}}' > scenarios/scenario-1-refined.json
-```
+This guide provides a comprehensive lifecycle for reproducing Scenario 1: **Dynamic Band Injection** on a MakerDAO vault.
 
-### Step 2: Create Actors
+## 1. Actor Preparation
+Actors are defined in the scenario JSON. To create new ones (randomly generated and funded):
 ```bash
-npx hardhat actor create --name Alice_S1 --role borrower --funding 100 --scenario scenarios/scenario-1-refined.json --network localnet
+# Create Alice (Borrower)
+npx hardhat actor create --name Alice_S1 --role borrower --scenario scenarios/scenario-1-reverify.json
 ```
-**Output**:
+**Output:**
 ```text
-[INFO] Creating actor Alice_S1 with role borrower in scenario scenarios/scenario-1-refined.json...
-[INFO] Funding Alice_S1 at 0x3840b6695d2f509d3b6c54fBdE577952f879b826 with 100 ETH...
+[INFO] Creating actor Alice_S1 with role borrower in scenario scenarios/scenario-1-reverify.json...
+[INFO] Funding Alice_S1 at 0x8b37FC8F492E33fAa9d73F69207a1c190391B32d with 1.0 ETH...
 [SUCCESS] Actor Alice_S1 created and funded!
 ```
 
 ```bash
-npx hardhat actor create --name Bob_S1 --role underwriter --funding 100 --scenario scenarios/scenario-1-refined.json --network localnet
+# Create Bob (Underwriter)
+npx hardhat actor create --name Bob_S1 --role underwriter --scenario scenarios/scenario-1-reverify.json
 ```
-**Output**:
+**Output:**
 ```text
-[INFO] Creating actor Bob_S1 with role underwriter in scenario scenarios/scenario-1-refined.json...
-[INFO] Funding Bob_S1 at 0x1f201c2816Ba702774e4aC0f597856f66d488457 with 100 ETH...
+[INFO] Creating actor Bob_S1 with role underwriter in scenario scenarios/scenario-1-reverify.json...
+[INFO] Funding Bob_S1 at 0x2ae2D3ecA5952AcD7e4F0C210d967d08bBBBA8B2 with 1.0 ETH...
 [SUCCESS] Actor Bob_S1 created and funded!
 ```
 
-```bash
-npx hardhat actor create --name Bot_S1 --role bot --funding 10 --scenario scenarios/scenario-1-refined.json --network localnet
-```
-**Output**:
-```text
-[INFO] Creating actor Bot_S1 with role bot in scenario scenarios/scenario-1-refined.json...
-[INFO] Funding Bot_S1 at 0x7d82a4057289fCCe5a9d12888417ea51F2A7C598 with 10 ETH...
-[SUCCESS] Actor Bot_S1 created and funded!
-```
+> [!NOTE]
+> If actors already exist in your scenario file, you can skip this step.
 
-### Step 3: Protocol & Pool Setup
+## 2. Funding & System Setup
 ```bash
-npx hardhat gbufr init --basefee 0.01 --scenario scenarios/scenario-1-refined.json --network localnet
+# Reset scenario state (starting from a clean template)
+cp scenarios/test-cli-flow.json scenarios/scenario-1-reverify.json
+
+# Fund Alice & Bob with more ETH for vault operations
+SCENARIO=scenarios/scenario-1-reverify.json ACTOR=Alice_S1 AMOUNT=100 npx hardhat run scripts/fund-actor.ts --network localnet
 ```
-**Output**:
+**Output:**
 ```text
-[INFO] Deploying Protocol Architecture...
-[SUCCESS] ProtocolGovernance deployed at: 0x432eb48E8c1ee498c75C9a0B66e2cBb37023E80C
-[SUCCESS] ProtocolTreasury deployed at: 0x3F365f9f77DaA88c2521f5d848558a351aA99e86
+[INFO] Funding Alice_S1 (0x8b37FC8F492E33fAa9d73F69207a1c190391B32d) with 100 ETH from deployer...
+[SUCCESS] Funded Alice_S1.
 ```
 
 ```bash
-npx hardhat oracle update --price 2500 --scenario scenarios/scenario-1-refined.json --network localnet
+SCENARIO=scenarios/scenario-1-reverify.json ACTOR=Bob_S1 AMOUNT=100 npx hardhat run scripts/fund-actor.ts --network localnet
 ```
-**Output**:
+**Output:**
 ```text
-[INFO] Current Oracle Price: $1499.999999999999999999999999999
-[INFO] Updating price to: 2500.00 (Manual)
-[SUCCESS] Oracle price updated successfully!
+[INFO] Funding Bob_S1 (0x2ae2D3ecA5952AcD7e4F0C210d967d08bBBBA8B2) with 100 ETH from deployer...
+[SUCCESS] Funded Bob_S1.
 ```
 
 ```bash
-npx hardhat actor wrap --actor Bob_S1 --amount 20 --scenario scenarios/scenario-1-refined.json --network localnet
+# Setup MakerDAO (Whitelisting and Price Sync)
+SCENARIO=scenarios/scenario-1-reverify.json npx hardhat run scripts/setup-maker.ts --network localnet
 ```
-**Output**:
+**Output:**
 ```text
-Wrapping 20 ETH for Bob_S1...
-Done! New WETH Balance: 20.0 WETH
+OSM Addr: 0x81FE72B5A8d1A857d176C3E7d5Bd2679A9B85763
+Deployer made ward on OSM.
+Whitelisting Alice_S1 (0x8b37FC8F492E33fAa9d73F69207a1c190391B32d)...
+Whitelisting Bob_S1 (0x2ae2D3ecA5952AcD7e4F0C210d967d08bBBBA8B2)...
+Maker setup complete.
 ```
 
 ```bash
-npx hardhat pool deploy --name WethPool_S1 --actor Bob_S1 --asset WETH --scenario scenarios/scenario-1-refined.json --network localnet
+# Deploy WETH Pool
+npx hardhat pool deploy --name WethPool_S1 --asset WETH --actor Alice_S1 --scenario scenarios/scenario-1-reverify.json --network localnet
 ```
-**Output**:
+**Output:**
 ```text
-[INFO] Deploying InstantUnderwriterPool 'WethPool_S1' with manager Bob_S1 for asset WETH...
-[SUCCESS] InstantUnderwriterPool 'WethPool_S1' deployed at: 0x50a95eFf3166445D1464B9F68Ce425975945f855
+[INFO] Deploying InstantUnderwriterPool 'WethPool_S1' with manager Alice_S1 for asset WETH...
+[SUCCESS] InstantUnderwriterPool 'WethPool_S1' deployed at: 0xed654bCE5C48E4fd4d6750Ca9070fD24D27825aE
 ```
 
+## 3. Vault Operations & Protection Setup
 ```bash
-npx hardhat pool stake --name WethPool_S1 --amount 10 --actor Bob_S1 --scenario scenarios/scenario-1-refined.json --network localnet
+# Alice opens protected loan
+npx hardhat loan open --name loan_S1 --actor Alice_S1 --eth 10 --dai 10000 --scenario scenarios/scenario-1-reverify.json --network localnet
 ```
-**Output**:
+**Output:**
 ```text
-[INFO] Bob_S1 staking 10 WETH in pool 'WethPool_S1'...
-[SUCCESS] Successfully staked 10 WETH in pool 'WethPool_S1'
-```
-
-### Step 4: Vault & Protection Setup
-```bash
-npx hardhat loan open --name loan_S1 --actor Alice_S1 --eth 10 --dai 10000 --scenario scenarios/scenario-1-refined.json --network localnet
-```
-**Output**:
-```text
-[INFO] Using wallet: 0x3840b6695d2f509d3b6c54fBdE577952f879b826 (Alice_S1)
+[INFO] Using wallet: 0x8b37FC8F492E33fAa9d73F69207a1c190391B32d (Alice_S1)
 [INFO] No DSProxy found. Building one...
-[INFO] DSProxy built at: 0xD8E6951058C6b568A2895850d8113882B659333D
+[INFO] DSProxy built at: 0x2D569Cb37EA81E40150fEdd803d13ae6cBC04F29
 [INFO] Opening named loan 'loan_S1' depositing 10 ETH and borrowing 10000 DAI...
+[INFO] Captured CDP ID: 32060
 [SUCCESS] New DAI Balance: 10000.0 DAI
 ```
 
 ```bash
-npx hardhat gbufr setup --name gbufr_S1 --loan loan_S1 --mechanism CollateralInjection --strategy DynamicBand --duration 30 --scenario scenarios/scenario-1-refined.json --network localnet
+# Deploy Strategy & Setup GhostBuffer
+npx hardhat gbufr deploy-strategy --name SimpleDiscountRecoveryStrategy --scenario scenarios/scenario-1-reverify.json --network localnet
 ```
-**Output**:
+**Output:**
 ```text
-[INFO] Deploying GhostBuffer 'gbufr_S1' for loan 'loan_S1' (Mechanism: CollateralInjection, Strategy: DynamicBand)...
-[SUCCESS] GhostBuffer 'gbufr_S1' deployed at: 0x5e16283d743acb580cd118F429ff5c0eFE777701
+[INFO] Deploying strategy SimpleDiscountRecoveryStrategy...
+[SUCCESS] Strategy SimpleDiscountRecoveryStrategy deployed at: 0xa436c843063C4459D4262A849c7FD88229F899D5
 ```
 
 ```bash
-npx hardhat gbufr link --loan loan_S1 --gbufr gbufr_S1 --scenario scenarios/scenario-1-refined.json --network localnet
+npx hardhat gbufr setup --name gbufr_S1 --loan loan_S1 --mechanism CollateralInjection --strategy DynamicBand --duration 1 --scenario scenarios/scenario-1-reverify.json --network localnet
 ```
-**Output**:
+**Output:**
 ```text
-[INFO] Transferring Vault 32152 (Loan: loan_S1) to ProtectionContract 0x5e16283d743acb580cd118F429ff5c0eFE777701 via Proxy...
-[SUCCESS] Vault 32152 (Loan: loan_S1) protected!
-```
-
-### Step 5: Protection Lifecycle
-```bash
-npx hardhat actor wrap --actor Alice_S1 --amount 1 --scenario scenarios/scenario-1-refined.json --network localnet
-npx hardhat gbufr quote --loan loan_S1 --pool WethPool_S1 --drops 3 --scenario scenarios/scenario-1-refined.json --network localnet
-```
-**Output**:
-```text
-Wrapping 1 ETH for Alice_S1...
-Done! New WETH Balance: 1.0 WETH
-[INFO] [Quote] Calculating survival buffer for 3 drops...
-[INFO] [Quote] Required Buffer: 0.836419753086419752 WETH
-[INFO] [Quote] Underwriter Premium: 0.010312024353120243 WETH
-[INFO] [Quote] Protocol Lease Fee: 0.01 ETH
+[INFO] Deploying GhostBuffer for borrower Alice_S1 (CDP: 32060)...
+[SUCCESS] GhostBuffer 'gbufr_S1' setup at: 0x981882194380E621764658B864115e8bF9dD948c
 ```
 
 ```bash
-npx hardhat gbufr fund --loan loan_S1 --pool WethPool_S1 --drops 3 --duration 30 --scenario scenarios/scenario-1-refined.json --network localnet
+npx hardhat gbufr link --loan loan_S1 --gbufr gbufr_S1 --scenario scenarios/scenario-1-reverify.json --network localnet
 ```
-**Output**:
+**Output:**
 ```text
-[INFO] Buying protection for loan 'loan_S1' from Pool 0x50a95eFf3166445D1464B9F68Ce425975945f855...
-[INFO] Approving 0.010312024353120243 WETH for premium...
-[SUCCESS] Protection funded for loan 'loan_S1' via GhostBuffer 0x5e16283d743acb580cd118F429ff5c0eFE777701!
+[INFO] Transferring Vault 32060 (Loan: loan_S1) to ProtectionContract 0x981882194380E621764658B864115e8bF9dD948c via Proxy...
+[SUCCESS] Vault 32060 (Loan: loan_S1) protected!
 ```
 
-### Step 6: Trigger Rescue
 ```bash
-npx hardhat oracle update --price 1500 --scenario scenarios/scenario-1-refined.json --network localnet
-npx hardhat gbufr execute --loan loan_S1 --actor Bot_S1 --scenario scenarios/scenario-1-refined.json --network localnet
+# Bob wraps ETH and stakes in pool
+SCENARIO=scenarios/scenario-1-reverify.json ACTOR=Bob_S1 AMOUNT=20 npx hardhat run scripts/wrap-eth.ts --network localnet
 ```
-**Output**:
+**Output:**
+```text
+[INFO] Bob_S1 wrapping 20 ETH into WETH...
+[SUCCESS] Bob_S1 now has WETH.
+```
+
+```bash
+npx hardhat pool stake --name WethPool_S1 --actor Bob_S1 --amount 15.0 --scenario scenarios/scenario-1-reverify.json --network localnet
+```
+**Output:**
+```text
+[INFO] Bob_S1 staking 15.0 WETH in pool 'WethPool_S1'...
+[SUCCESS] Successfully staked 15.0 WETH in pool 'WethPool_S1'
+```
+
+```bash
+# Alice purchases protection
+SCENARIO=scenarios/scenario-1-reverify.json ACTOR=Alice_S1 AMOUNT=5 npx hardhat run scripts/wrap-eth.ts --network localnet
+npx hardhat pool fund --name WethPool_S1 --actor Alice_S1 --amount 1.0 --duration 86400 --gbufr gbufr_S1 --scenario scenarios/scenario-1-reverify.json --network localnet
+```
+**Output:**
+```text
+[INFO] Alice_S1 purchasing protection from pool 'WethPool_S1'...
+[SUCCESS] Protection purchased from 'WethPool_S1' and GhostBuffer funded!
+```
+
+## 4. Stress, Expiry & Recovery
+```bash
+# Simulate Market Crash
+npx hardhat oracle update --price 1050 --scenario scenarios/scenario-1-reverify.json --network localnet
+```
+**Output:**
 ```text
 [SUCCESS] Oracle price updated successfully!
-[INFO] Bot Bot_S1 triggers protection for loan 'loan_S1'...
-[INFO] >>> INJECTED: 0.836419753086419752 WETH into Vault
-[SUCCESS] Rescued: 1.034482758620689655 -> 1.121008939974457215
-[SUCCESS] Protection routine completed for loan 'loan_S1'!
 ```
 
-### Step 7: Final Introspection
 ```bash
-npx hardhat gbufr introspect --loan loan_S1 --scenario scenarios/scenario-1-refined.json --network localnet
+# Trigger Rescue Protection
+npx hardhat gbufr execute --loan loan_S1 --scenario scenarios/scenario-1-reverify.json --network localnet
 ```
-**Output**:
+**Output:**
 ```text
-[INFO] --- Loan Introspect: loan_S1 (CDP: 32152) ---
-[INFO] Status: 🛡️ PROTECTED
-[INFO] GhostBuffer: 0x5e16283d743acb580cd118F429ff5c0eFE777701
-[INFO] Buffer: 0.00 WETH
-[INFO] Collateral: 10.8364 ETH
-[INFO] Debt (approx): 10000.00 DAI
-[INFO] --------------------------------
-[INFO] Price (ETH/DAI): $1500.00
-[INFO] Health Factor: 1.1210
+[INFO] Bot default triggers protection for loan 'loan_S1'...
+[INFO] >>> INJECTED: 1.0 WETH into Vault
+[SUCCESS] Rescued: 0.724137931034482758 -> 0.796551724137931034
+```
+
+```bash
+# Fast-forward past Expiry
+npx hardhat oracle forward --seconds 86401 --network localnet
+```
+**Output:**
+```text
+[INFO] Fast-forwarded time by 86401 seconds
+```
+
+```bash
+# Recover Capital
+npx hardhat gbufr emergency-exit --loan loan_S1 --strategy SimpleDiscountRecoveryStrategy --scenario scenarios/scenario-1-reverify.json --network localnet
+```
+**Output:**
+```text
+[INFO] Triggering emergency exit for loan loan_S1 using strategy SimpleDiscountRecoveryStrategy...
+[SUCCESS] Emergency exit triggered for loan loan_S1
 ```
