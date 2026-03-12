@@ -11,7 +11,7 @@ npx hardhat actor create --name Alice_S1 --role borrower --scenario scenarios/sc
 **Output:**
 ```text
 [INFO] Creating actor Alice_S1 with role borrower in scenario scenarios/scenario-1-reverify.json...
-[INFO] Funding Alice_S1 at 0x8b37FC8F492E33fAa9d73F69207a1c190391B32d with 1.0 ETH...
+[INFO] Funding Alice_S1 at 0xAbF4090A7d58a09B70Ed1ec9Cc1405A64E813842 with 1.0 ETH...
 [SUCCESS] Actor Alice_S1 created and funded!
 ```
 
@@ -22,7 +22,7 @@ npx hardhat actor create --name Bob_S1 --role underwriter --scenario scenarios/s
 **Output:**
 ```text
 [INFO] Creating actor Bob_S1 with role underwriter in scenario scenarios/scenario-1-reverify.json...
-[INFO] Funding Bob_S1 at 0x2ae2D3ecA5952AcD7e4F0C210d967d08bBBBA8B2 with 1.0 ETH...
+[INFO] Funding Bob_S1 at 0x2Fe21827522FD393C408B6E5E60b98De1bC37d15 with 1.0 ETH...
 [SUCCESS] Actor Bob_S1 created and funded!
 ```
 
@@ -39,7 +39,7 @@ SCENARIO=scenarios/scenario-1-reverify.json ACTOR=Alice_S1 AMOUNT=100 npx hardha
 ```
 **Output:**
 ```text
-[INFO] Funding Alice_S1 (0x8b37FC8F492E33fAa9d73F69207a1c190391B32d) with 100 ETH from deployer...
+[INFO] Funding Alice_S1 (0xAbF4090A7d58a09B70Ed1ec9Cc1405A64E813842) with 100 ETH from deployer...
 [SUCCESS] Funded Alice_S1.
 ```
 
@@ -48,7 +48,7 @@ SCENARIO=scenarios/scenario-1-reverify.json ACTOR=Bob_S1 AMOUNT=100 npx hardhat 
 ```
 **Output:**
 ```text
-[INFO] Funding Bob_S1 (0x2ae2D3ecA5952AcD7e4F0C210d967d08bBBBA8B2) with 100 ETH from deployer...
+[INFO] Funding Bob_S1 (0x2Fe21827522FD393C408B6E5E60b98De1bC37d15) with 100 ETH from deployer...
 [SUCCESS] Funded Bob_S1.
 ```
 
@@ -60,8 +60,10 @@ SCENARIO=scenarios/scenario-1-reverify.json npx hardhat run scripts/setup-maker.
 ```text
 OSM Addr: 0x81FE72B5A8d1A857d176C3E7d5Bd2679A9B85763
 Deployer made ward on OSM.
-Whitelisting Alice_S1 (0x8b37FC8F492E33fAa9d73F69207a1c190391B32d)...
-Whitelisting Bob_S1 (0x2ae2D3ecA5952AcD7e4F0C210d967d08bBBBA8B2)...
+Whitelisting Alice_S1 (0xAbF4090A7d58a09B70Ed1ec9Cc1405A64E813842)...
+Whitelisting Bob_S1 (0x2Fe21827522FD393C408B6E5E60b98De1bC37d15)...
+Whitelisting Bot_S1 (0xD4E623a0b25eCCb95c6eb3183222E4FA72fB099c)...
+Poking spotter...
 Maker setup complete.
 ```
 
@@ -72,7 +74,7 @@ npx hardhat pool deploy --name WethPool_S1 --asset WETH --actor Alice_S1 --scena
 **Output:**
 ```text
 [INFO] Deploying InstantUnderwriterPool 'WethPool_S1' with manager Alice_S1 for asset WETH...
-[SUCCESS] InstantUnderwriterPool 'WethPool_S1' deployed at: 0xed654bCE5C48E4fd4d6750Ca9070fD24D27825aE
+[SUCCESS] InstantUnderwriterPool 'WethPool_S1' deployed at: 0x74105f184e0F505B2542218252db9882D2BB4F01
 ```
 
 ## 3. Vault Operations & Protection Setup
@@ -82,11 +84,11 @@ npx hardhat loan open --name loan_S1 --actor Alice_S1 --eth 10 --dai 10000 --sce
 ```
 **Output:**
 ```text
-[INFO] Using wallet: 0x8b37FC8F492E33fAa9d73F69207a1c190391B32d (Alice_S1)
+[INFO] Using wallet: 0xAbF4090A7d58a09B70Ed1ec9Cc1405A64E813842 (Alice_S1)
 [INFO] No DSProxy found. Building one...
-[INFO] DSProxy built at: 0x2D569Cb37EA81E40150fEdd803d13ae6cBC04F29
+[INFO] DSProxy built at: 0x4D455c3554FF1D699eFD7B1A9C587b05Cf1b0908
 [INFO] Opening named loan 'loan_S1' depositing 10 ETH and borrowing 10000 DAI...
-[INFO] Captured CDP ID: 32060
+[INFO] Captured CDP ID: 32015
 [SUCCESS] New DAI Balance: 10000.0 DAI
 ```
 
@@ -97,7 +99,7 @@ npx hardhat gbufr deploy-strategy --name SimpleDiscountRecoveryStrategy --scenar
 **Output:**
 ```text
 [INFO] Deploying strategy SimpleDiscountRecoveryStrategy...
-[SUCCESS] Strategy SimpleDiscountRecoveryStrategy deployed at: 0xa436c843063C4459D4262A849c7FD88229F899D5
+[SUCCESS] Strategy SimpleDiscountRecoveryStrategy deployed at: 0x3ce3575fcE890C96B75b3cFda0798BDD12b9A5aD
 ```
 
 ```bash
@@ -105,8 +107,8 @@ npx hardhat gbufr setup --name gbufr_S1 --loan loan_S1 --mechanism CollateralInj
 ```
 **Output:**
 ```text
-[INFO] Deploying GhostBuffer for borrower Alice_S1 (CDP: 32060)...
-[SUCCESS] GhostBuffer 'gbufr_S1' setup at: 0x981882194380E621764658B864115e8bF9dD948c
+[INFO] Deploying GhostBuffer for borrower Alice_S1 (CDP: 32015)...
+[SUCCESS] GhostBuffer 'gbufr_S1' setup at: 0x968A51d4151bEA12b6784dD9FE29457a3C8e5BCd
 ```
 
 ```bash
@@ -114,8 +116,8 @@ npx hardhat gbufr link --loan loan_S1 --gbufr gbufr_S1 --scenario scenarios/scen
 ```
 **Output:**
 ```text
-[INFO] Transferring Vault 32060 (Loan: loan_S1) to ProtectionContract 0x981882194380E621764658B864115e8bF9dD948c via Proxy...
-[SUCCESS] Vault 32060 (Loan: loan_S1) protected!
+[INFO] Transferring Vault 32015 (Loan: loan_S1) to ProtectionContract 0x968A51d4151bEA12b6784dD9FE29457a3C8e5BCd via Proxy...
+[SUCCESS] Vault 32015 (Loan: loan_S1) protected!
 ```
 
 ```bash
@@ -185,5 +187,7 @@ npx hardhat gbufr emergency-exit --loan loan_S1 --strategy SimpleDiscountRecover
 **Output:**
 ```text
 [INFO] Triggering emergency exit for loan loan_S1 using strategy SimpleDiscountRecoveryStrategy...
+[SUCCESS] Emergency Recovery Completed!
+[INFO] Amount Recovered: 0.0 WETH, 0.0 DAI
 [SUCCESS] Emergency exit triggered for loan loan_S1
 ```

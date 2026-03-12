@@ -8,8 +8,9 @@ echo "--- 1. Reset Scenario ---"
 cp scenarios/scenario-1-refined.json $SCENARIO
 
 echo "--- 2. Setup and Fund ---"
-# Fund Alice to ensure she has enough ETH
+# Fund Alice & Bob to ensure they have enough ETH
 SCENARIO=$SCENARIO ACTOR=Alice_S1 AMOUNT=100 npx hardhat run scripts/fund-actor.ts --network $NETWORK
+SCENARIO=$SCENARIO ACTOR=Bob_S1 AMOUNT=100 npx hardhat run scripts/fund-actor.ts --network $NETWORK
 
 # Setup Maker (whitelisting and poking)
 SCENARIO=$SCENARIO npx hardhat run scripts/setup-maker.ts --network $NETWORK

@@ -33,6 +33,7 @@ contract MakerProtectionContract is GhostBuffer {
     event RebalanceExecuted(uint256 hfBefore, uint256 hfAfter, uint256 amount);
     event Injected(uint256 amount);
     event Reclaimed(uint256 amount);
+    event RecoveryExecuted(uint256 collateralRecovered, uint256 debtRecovered);
 
     constructor(
         address _borrower,
@@ -176,6 +177,8 @@ contract MakerProtectionContract is GhostBuffer {
             actualCol, 
             collateralToken
         );
+
+        emit RecoveryExecuted(actualCol, actualDebt);
 
         // 3. Sweep ANY remaining balance in this contract to underwriterPool
         _sweepRemnant();

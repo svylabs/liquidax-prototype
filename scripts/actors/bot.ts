@@ -507,9 +507,31 @@ export async function emergencyExit(params: { loan: string, strategy: string, da
 
     log.info(`Triggering emergency exit for loan ${loanName} using strategy ${strategyName}...`);
     const tx = await protection.emergencyExit(strategyAddr, data, { gasLimit: 5_000_000 });
-    await tx.wait();
+    const receipt = await tx.wait();
+
+    const eventIface = new ethers.Interface([
+        "event RecoveryExecuted(uint256 collateralRecovered, uint256 debtRecovered)"
+    ]);
+
+    const gbufrName = loan.gbufrName;
+    const gbufr = scenario.parameters.gbufrs?.[gbufrName];
+    const mechanism = gbufr?.mechanism || "RepayDebt";
+    const colSymbol = "WETH"; // Assuming WETH for Maker collateral for now or we could derive it
+    const debtSymbol = "DAI";
+
+    for (const l of receipt.logs) {
+        try {
+            const parsed = eventIface.parseLog(l);
+            if (parsed?.name === "RecoveryExecuted") {
+                const { collateralRecovered, debtRecovered } = parsed.args;
+                log.success(`Emergency Recovery Completed!`);
+                log.info(`Amount Recovered: ${ethers.formatEther(collateralRecovered)} ${colSymbol}, ${ethers.formatEther(debtRecovered)} ${debtSymbol}`);
+            }
+        } catch (e) { }
+    }
+
     log.success(`Emergency exit triggered for loan ${loanName}`);
-    return { success: true };
+    return { success: true, txHash: tx.hash };
 }
 
 export const actions: Record<string, (args: string[]) => Promise<any>> = {

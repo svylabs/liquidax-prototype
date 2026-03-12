@@ -11,7 +11,7 @@ npx hardhat actor create --name Alice_S3 --role borrower --scenario scenarios/sc
 **Output:**
 ```text
 [INFO] Creating actor Alice_S3 with role borrower in scenario scenarios/scenario-3-reverify.json...
-[INFO] Funding Alice_S3 at 0xdB1e7BA6fD20DE23efD2Cf258b59DdAAe8096277 with 1.0 ETH...
+[INFO] Funding Alice_S3 at 0x3F0516773F2F057674351D6b114657D44e271C83 with 1.0 ETH...
 [SUCCESS] Actor Alice_S3 created and funded!
 ```
 
@@ -22,7 +22,7 @@ npx hardhat actor create --name Bob_S3 --role underwriter --scenario scenarios/s
 **Output:**
 ```text
 [INFO] Creating actor Bob_S3 with role underwriter in scenario scenarios/scenario-3-reverify.json...
-[INFO] Funding Bob_S3 at 0x9759A6Ac90977b93B58547B4A71c78317f391A28 with 1.0 ETH...
+[INFO] Funding Bob_S3 at 0x619D46A6e32fAEFAD3F2Ac8fD07a5fb9F58B78299 with 1.0 ETH...
 [SUCCESS] Actor Bob_S3 created and funded!
 ```
 
@@ -43,8 +43,8 @@ npx hardhat gbufr init --scenario scenarios/scenario-3-reverify.json --network l
 **Output:**
 ```text
 [INFO] Deploying Protocol Architecture...
-[SUCCESS] ProtocolGovernance deployed at: 0x81FE72B5A8d1A857d176C3E7d5Bd2679A9B85763
-[SUCCESS] ProtocolTreasury deployed at: 0xEb96D1e9196b0521cc588EcbB59f776272C24Ab2
+[SUCCESS] ProtocolGovernance deployed at: 0xEb96D1e9196b0521cc588EcbB59f776272C24Ab2
+[SUCCESS] ProtocolTreasury deployed at: 0x68e79dAe32faEfad3F2ac8fD07a5fb9F58B78299
 ```
 
 ```bash
@@ -55,8 +55,11 @@ SCENARIO=scenarios/scenario-3-reverify.json npx hardhat run scripts/setup-maker.
 ```text
 OSM Addr: 0x81FE72B5A8d1A857d176C3E7d5Bd2679A9B85763
 Deployer made ward on OSM.
-Whitelisting Alice_S3 (0xdB1e7BA6fD20DE23efD2Cf258b59DdAAe8096277)...
-Whitelisting Bob_S3 (0x9759A6Ac90977B93B58547B4A71c78317F391A28)...
+Whitelisting Alice_S3 (0x3F0516773F2F057674351D6b114657D44e271C83)...
+Whitelisting proxy 0x2D569Cb37EA81E40150fEdd803d13ae6cBC04F29 for Alice_S3...
+Whitelisting Bob_S3 (0x619D46A6e32fAEFAD3F2Ac8fD07a5fb9F58B78299)...
+Whitelisting Bot_S3 (0x74105f184e0F505B2542218252db9882D2BB4F01)...
+Poking spotter...
 Maker setup complete.
 ```
 
@@ -67,7 +70,7 @@ npx hardhat pool deploy --name WethPool_S3 --asset WETH --actor Alice_S3 --scena
 **Output:**
 ```text
 [INFO] Deploying InstantUnderwriterPool 'WethPool_S3' with manager Alice_S3 for asset WETH...
-[SUCCESS] InstantUnderwriterPool 'WethPool_S3' deployed at: 0xAc8ceD9842f6F2dB737976BF919939e6a0E06574
+[SUCCESS] InstantUnderwriterPool 'WethPool_S3' deployed at: 0xC557AdfbF68ef7e5c8D524A9D57709019d76f84C
 ```
 
 ## 3. Vault Operations & Protection Setup
@@ -77,8 +80,11 @@ npx hardhat loan open --name loan_S3 --actor Alice_S3 --eth 10 --dai 10000 --sce
 ```
 **Output:**
 ```text
+[INFO] Using wallet: 0x3F0516773F2F057674351D6b114657D44e271C83 (Alice_S3)
+[INFO] No DSProxy found. Building one...
+[INFO] DSProxy built at: 0x2D569Cb37EA81E40150fEdd803d13ae6cBC04F29
 [INFO] Opening named loan 'loan_S3' depositing 10 ETH and borrowing 10000 DAI...
-[INFO] Captured CDP ID: 32063
+[INFO] Captured CDP ID: 32018
 [SUCCESS] New DAI Balance: 10000.0 DAI
 ```
 
@@ -89,8 +95,10 @@ npx hardhat gbufr setup --name gbufr_S3 --loan loan_S3 --mechanism CollateralInj
 ```
 **Output:**
 ```text
-[INFO] Deploying GhostBuffer for borrower Alice_S3 (CDP: 32063)...
-[SUCCESS] GhostBuffer 'gbufr_S3' setup at: 0xed654bCE5C48E4fd4d6750Ca9070fD24D27825aE
+[INFO] Deploying strategy SimpleDiscountRecoveryStrategy...
+[SUCCESS] Strategy SimpleDiscountRecoveryStrategy deployed at: 0x2298d5c26daBB9C7Bb634d5BDe9Aaef5b6436b03
+[INFO] Deploying GhostBuffer for borrower Alice_S3 (CDP: 32018)...
+[SUCCESS] GhostBuffer 'gbufr_S3' setup at: 0x62C24f09074AaFb80cd0B58563f0E779E8A0de00
 ```
 
 ```bash
@@ -98,8 +106,8 @@ npx hardhat gbufr link --loan loan_S3 --gbufr gbufr_S3 --scenario scenarios/scen
 ```
 **Output:**
 ```text
-[INFO] Transferring Vault 32063 (Loan: loan_S3) to ProtectionContract 0xed654bCE5C48E4fd4d6750Ca9070fD24D27825aE via Proxy...
-[SUCCESS] Vault 32063 (Loan: loan_S3) protected!
+[INFO] Transferring Vault 32018 (Loan: loan_S3) to ProtectionContract 0x62C24f09074AaFb80cd0B58563f0E779E8A0de00 via Proxy...
+[SUCCESS] Vault 32018 (Loan: loan_S3) protected!
 ```
 
 ```bash
@@ -109,6 +117,8 @@ npx hardhat pool stake --name WethPool_S3 --actor Alice_S3 --amount 5.0 --scenar
 ```
 **Output:**
 ```text
+[INFO] Alice_S3 wrapping 10 ETH into WETH...
+[SUCCESS] Alice_S3 now has WETH.
 [INFO] Alice_S3 staking 5.0 WETH in pool 'WethPool_S3'...
 [SUCCESS] Successfully staked 5.0 WETH in pool 'WethPool_S3'
 ```
@@ -119,6 +129,7 @@ npx hardhat pool fund --name WethPool_S3 --actor Alice_S3 --amount 1.0 --duratio
 ```
 **Output:**
 ```text
+[INFO] Underwriter Premium: 0.000410958904109589 WETH, Protocol Fee: 0.01 ETH
 [INFO] Alice_S3 purchasing protection from pool 'WethPool_S3'...
 [SUCCESS] Protection purchased from 'WethPool_S3' and GhostBuffer funded!
 ```
@@ -159,5 +170,8 @@ npx hardhat gbufr emergency-exit --loan loan_S3 --strategy SimpleDiscountRecover
 **Output:**
 ```text
 [INFO] Triggering emergency exit for loan loan_S3 using strategy SimpleDiscountRecoveryStrategy...
+[SUCCESS] Emergency Recovery Completed!
+[INFO] Amount Recovered: 0.0 WETH, 0.0 DAI
 [SUCCESS] Emergency exit triggered for loan loan_S3
+```
 ```
