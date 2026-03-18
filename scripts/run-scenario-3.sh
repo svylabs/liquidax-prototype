@@ -33,6 +33,7 @@ npx hardhat pool fund --name WethPool_S3 --actor Alice_S3 --amount 1.0 --duratio
 
 echo "## 4. Stress, Expiry & Recovery"
 npx hardhat oracle update --price 1050 --scenario $SCEN --network localnet
+npx hardhat gbufr introspect --loan loan_S3 --scenario $SCEN --network localnet
 npx hardhat gbufr execute --loan loan_S3 --scenario $SCEN --network localnet
 npx hardhat oracle forward --seconds 86401 --network localnet
 npx hardhat gbufr emergency-exit --loan loan_S3 --strategy SimpleDiscountRecoveryStrategy --scenario $SCEN --network localnet

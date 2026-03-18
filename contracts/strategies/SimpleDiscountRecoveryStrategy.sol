@@ -31,13 +31,28 @@ contract SimpleDiscountRecoveryStrategy is IRecoveryStrategy {
         if (collateralAvailable > 0) {
             uint256 remainingDeficit = totalDeficit;
             
-            // amount = (value * 1e27) / (price * 0.99)
-            uint256 collateralNeeded = (remainingDeficit * 1e27 * 100) / (collateralPrice * 99);
+            uint256 collateralNeeded;
+            if (uint(mpc.mechanism()) == 0) { // CollateralInjection
+                collateralNeeded = (remainingDeficit * 100) / 99;
+            } else {
+                collateralNeeded = (remainingDeficit * 1e27 * 100) / (collateralPrice * 99);
+            }
+            
             uint256 collateralToTake = collateralNeeded > collateralAvailable ? collateralAvailable : collateralNeeded;
             
             mpc.reclaimCollateralTo(address(mpc), collateralToTake);
             
-            uint256 collateralValue = (collateralToTake * collateralPrice) / 1e27;
+            uint256 collateralValue;
+            if (uint(mpc.mechanism()) == 0) {
+                // If the deficit is in collateral, recovered value is exactly the collateral taken
+                // Wait, if we take at a discount, the recovered amount to offset deficit is less?
+                // collateralToTake is taken. It offsets (collateralToTake * 99 / 100) of deficit.
+                collateralValue = (collateralToTake * 99) / 100; 
+            } else {
+                collateralValue = (collateralToTake * collateralPrice) / 1e27;
+                // Wait, previously it didn't apply the 99% discount to the recoveredSoFar!
+            }
+            
             recoveredSoFar += collateralValue;
         }
 

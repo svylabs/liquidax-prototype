@@ -250,11 +250,15 @@ contract GhostBuffer is ReentrancyGuard {
      * @dev Allows underwriters to recover funds via a strategy if the vault is stressed at expiry.
      */
     function emergencyExit(address recoveryStrategy, bytes calldata data) external nonReentrant {
+        console.log("GhostBuffer: entered emergencyExit");
         require(isExpired(), "Protection not yet expired");
+        console.log("GhostBuffer: passed isExpired");
         require(recoveryStrategy != address(0), "Invalid strategy");
         
         activeStrategy = recoveryStrategy;
+        console.log("GhostBuffer: calling _handleEmergencyExit");
         _handleEmergencyExit(recoveryStrategy, data);
+        console.log("GhostBuffer: _handleEmergencyExit returned");
         activeStrategy = address(0);
     }
 

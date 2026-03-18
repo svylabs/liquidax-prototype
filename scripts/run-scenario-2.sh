@@ -32,6 +32,7 @@ npx hardhat pool fund --name DaiPool_S2 --actor Alice_S2 --amount 2000.0 --durat
 
 echo "## 4. Stress, Expiry & Recovery"
 npx hardhat oracle update --price 1050 --scenario $SCEN --network localnet
+npx hardhat gbufr introspect --loan loan_S2 --scenario $SCEN --network localnet
 npx hardhat gbufr execute --loan loan_S2 --scenario $SCEN --network localnet
 npx hardhat oracle forward --seconds 86401 --network localnet
 npx hardhat gbufr emergency-exit --loan loan_S2 --strategy SimpleDiscountRecoveryStrategy --scenario $SCEN --network localnet
