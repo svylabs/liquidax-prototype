@@ -20,9 +20,11 @@ contract SimpleDiscountRecoveryStrategy is IRecoveryStrategy {
         uint256 collateralPrice,
         bytes calldata data
     ) external override returns (uint256 amountRecovered) {
+        console.log("Strategy: recover entered");
         MakerProtectionContract mpc = MakerProtectionContract(payable(buffer));
         
         uint256 totalDeficit = mpc.totalUsed();
+        console.log("Strategy: totalDeficit", totalDeficit);
         if (totalDeficit == 0) return 0;
 
         uint256 recoveredSoFar = 0;
@@ -39,8 +41,11 @@ contract SimpleDiscountRecoveryStrategy is IRecoveryStrategy {
             }
             
             uint256 collateralToTake = collateralNeeded > collateralAvailable ? collateralAvailable : collateralNeeded;
+            console.log("Strategy: collateralToTake", collateralToTake);
             
+            console.log("Strategy: calling mpc.reclaimCollateralTo");
             mpc.reclaimCollateralTo(address(mpc), collateralToTake);
+            console.log("Strategy: mpc.reclaimCollateralTo returned");
             
             uint256 collateralValue;
             if (uint(mpc.mechanism()) == 0) {
@@ -80,21 +85,27 @@ contract SimpleDiscountRecoveryStrategy is IRecoveryStrategy {
         uint256 totalCollateralRecovered,
         address collateralToken
     ) external override {
+        console.log("Strategy: distributeRecoveredAmounts entered");
         MakerProtectionContract mpc = MakerProtectionContract(payable(buffer));
         address underwriterPool = mpc.underwriterPool();
+        console.log("Strategy: underwriterPool", underwriterPool);
 
         // 1. Approvals: allow the pool to pull assets from MPC
         if (totalDebtRecovered > 0) {
+            console.log("Strategy: approving debtToken", totalDebtRecovered);
             mpc.approveUnderwriterPool(debtToken, totalDebtRecovered);
         }
         if (totalCollateralRecovered > 0 && collateralToken != address(0)) {
+            console.log("Strategy: approving collateralToken", totalCollateralRecovered);
             mpc.approveUnderwriterPool(collateralToken, totalCollateralRecovered);
         }
 
         // 2. Fetch price for the pool's calculation
         uint256 price = mpc.getCurrentPrice(mpc.cdpManager().ilks(mpc.cdpId()));
+        console.log("Strategy: price", price);
 
         // 3. Let the pool handle distribution and accounting
+        console.log("Strategy: calling pool.distributeRecovery");
         IUnderwriterPool(underwriterPool).distributeRecovery(
             buffer,
             bot,
@@ -103,5 +114,6 @@ contract SimpleDiscountRecoveryStrategy is IRecoveryStrategy {
             collateralToken,
             price
         );
+        console.log("Strategy: pool.distributeRecovery returned");
     }
 }

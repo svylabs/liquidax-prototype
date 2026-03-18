@@ -15,6 +15,8 @@ describe("Emergency Exit Diagnostic", function () {
                 },
             ],
         });
+        // Increase block time to ensure we are not at genesis of fork
+        await network.provider.send("evm_mine");
         // Fork the running localnet into this process
         // We'll use the latest scenario file
         const scenariosDir = "scenarios";
@@ -38,6 +40,19 @@ describe("Emergency Exit Diagnostic", function () {
         const bot = await ethers.getSigner(botAddr);
 
         const mpc = await ethers.getContractAt("MakerProtectionContract", bufferAddr, bot);
+
+        console.log("Buffer Addr:", bufferAddr);
+        console.log("Block timestamp:", (await ethers.provider.getBlock("latest"))?.timestamp);
+
+        const isActivated = await mpc.isActivated();
+        const expiry = await mpc.protectionExpiry();
+        const isExpired = await mpc.isExpired();
+
+        console.log("Is Activated:", isActivated);
+        console.log("Expiry:", expiry.toString());
+        console.log("Is Expired:", isExpired);
+        console.log("Total Used:", (await mpc.totalUsed()).toString());
+        console.log("Underwriter Pool:", await mpc.underwriterPool());
 
         console.log("--- STARTING EMERGENCY EXIT ---");
         try {
