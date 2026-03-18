@@ -13,6 +13,9 @@ import "hardhat/console.sol";
  * 0.5% goes to the bot as a reward, 0.5% stays in the pool as profit.
  */
 contract SimpleDiscountRecoveryStrategy is IRecoveryStrategy {
+    event DebugLog(string message, uint256 value);
+    event DebugLogAddr(string message, address value);
+
     function recover(
         address buffer, 
         uint256 collateralAvailable, 
@@ -20,11 +23,11 @@ contract SimpleDiscountRecoveryStrategy is IRecoveryStrategy {
         uint256 collateralPrice,
         bytes calldata data
     ) external override returns (uint256 amountRecovered) {
-        console.log("Strategy: recover entered");
+        emit DebugLog("Strategy: recover entered", 0);
         MakerProtectionContract mpc = MakerProtectionContract(payable(buffer));
         
         uint256 totalDeficit = mpc.totalUsed();
-        console.log("Strategy: totalDeficit", totalDeficit);
+        emit DebugLog("Strategy: totalDeficit", totalDeficit);
         if (totalDeficit == 0) return 0;
 
         uint256 recoveredSoFar = 0;
@@ -41,11 +44,11 @@ contract SimpleDiscountRecoveryStrategy is IRecoveryStrategy {
             }
             
             uint256 collateralToTake = collateralNeeded > collateralAvailable ? collateralAvailable : collateralNeeded;
-            console.log("Strategy: collateralToTake", collateralToTake);
+            emit DebugLog("Strategy: collateralToTake", collateralToTake);
             
-            console.log("Strategy: calling mpc.reclaimCollateralTo");
+            emit DebugLog("Strategy: calling mpc.reclaimCollateralTo", 0);
             mpc.reclaimCollateralTo(address(mpc), collateralToTake);
-            console.log("Strategy: mpc.reclaimCollateralTo returned");
+            emit DebugLog("Strategy: mpc.reclaimCollateralTo returned", 0);
             
             uint256 collateralValue;
             if (uint(mpc.mechanism()) == 0) {
@@ -85,27 +88,27 @@ contract SimpleDiscountRecoveryStrategy is IRecoveryStrategy {
         uint256 totalCollateralRecovered,
         address collateralToken
     ) external override {
-        console.log("Strategy: distributeRecoveredAmounts entered");
+        emit DebugLog("Strategy: distributeRecoveredAmounts entered", 0);
         MakerProtectionContract mpc = MakerProtectionContract(payable(buffer));
         address underwriterPool = mpc.underwriterPool();
-        console.log("Strategy: underwriterPool", underwriterPool);
+        emit DebugLogAddr("Strategy: underwriterPool", underwriterPool);
 
         // 1. Approvals: allow the pool to pull assets from MPC
         if (totalDebtRecovered > 0) {
-            console.log("Strategy: approving debtToken", totalDebtRecovered);
+            emit DebugLog("Strategy: approving debtToken", totalDebtRecovered);
             mpc.approveUnderwriterPool(debtToken, totalDebtRecovered);
         }
         if (totalCollateralRecovered > 0 && collateralToken != address(0)) {
-            console.log("Strategy: approving collateralToken", totalCollateralRecovered);
+            emit DebugLog("Strategy: approving collateralToken", totalCollateralRecovered);
             mpc.approveUnderwriterPool(collateralToken, totalCollateralRecovered);
         }
 
         // 2. Fetch price for the pool's calculation
         uint256 price = mpc.getCurrentPrice(mpc.cdpManager().ilks(mpc.cdpId()));
-        console.log("Strategy: price", price);
+        emit DebugLog("Strategy: price", price);
 
         // 3. Let the pool handle distribution and accounting
-        console.log("Strategy: calling pool.distributeRecovery");
+        emit DebugLog("Strategy: calling pool.distributeRecovery", 0);
         IUnderwriterPool(underwriterPool).distributeRecovery(
             buffer,
             bot,
@@ -114,6 +117,6 @@ contract SimpleDiscountRecoveryStrategy is IRecoveryStrategy {
             collateralToken,
             price
         );
-        console.log("Strategy: pool.distributeRecovery returned");
+        emit DebugLog("Strategy: pool.distributeRecovery returned", 0);
     }
 }

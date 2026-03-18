@@ -135,7 +135,7 @@ contract MakerProtectionContract is GhostBuffer {
     }
 
     function _handleEmergencyExit(address recoveryStrategy, bytes calldata data) internal override {
-        console.log("MPC: entered _handleEmergencyExit");
+        emit DebugLog("MPC: entered _handleEmergencyExit", 0);
         bytes32 ilk = cdpManager.ilks(cdpId);
         address urn = cdpManager.urns(cdpId);
         (uint256 ink, uint256 art) = vat.urns(ilk, urn);
@@ -148,8 +148,8 @@ contract MakerProtectionContract is GhostBuffer {
         uint256 debtReclaimable = mechanism == Mechanism.RepayDebt ? totalUsed : 0;
         uint256 priceRay = getCurrentPrice(ilk);
 
-        console.log("MPC: collateralAvailable", collateralAvailable);
-        console.log("MPC: debtReclaimable", debtReclaimable);
+        emit DebugLog("MPC: collateralAvailable", collateralAvailable);
+        emit DebugLog("MPC: debtReclaimable", debtReclaimable);
 
         IRecoveryStrategy strategyContract = IRecoveryStrategy(recoveryStrategy);
         address collateralToken = useEthJoin ? address(0) : (address(gemJoin) != address(0) ? address(gemJoin.gem()) : address(0));
@@ -158,7 +158,7 @@ contract MakerProtectionContract is GhostBuffer {
         uint256 debtBefore = asset.balanceOf(address(this));
 
         // 1. Recover assets (Debt/Collateral) back to this contract first
-        console.log("MPC: calling strategy recover()");
+        emit DebugLog("MPC: calling strategy recover()", 0);
         strategyContract.recover(
             address(this), 
             collateralAvailable, 
@@ -167,18 +167,18 @@ contract MakerProtectionContract is GhostBuffer {
             data
         );
 
-        console.log("MPC: strategy recover() returned");
+        emit DebugLog("MPC: strategy recover() returned", 0);
         uint256 colAfter = collateralToken == address(0) ? address(this).balance : IERC20(collateralToken).balanceOf(address(this));
         uint256 debtAfter = asset.balanceOf(address(this));
 
         uint256 actualCol = colAfter > colBefore ? colAfter - colBefore : 0;
         uint256 actualDebt = debtAfter > debtBefore ? debtAfter - debtBefore : 0;
 
-        console.log("MPC: actualCol", actualCol);
-        console.log("MPC: actualDebt", actualDebt);
+        emit DebugLog("MPC: actualCol", actualCol);
+        emit DebugLog("MPC: actualDebt", actualDebt);
         
         // 2. Distribute recovered amounts (can go to bot, underwriters, etc.)
-        console.log("MPC: calling distributeRecoveredAmounts");
+        emit DebugLog("MPC: calling distributeRecoveredAmounts", 0);
         strategyContract.distributeRecoveredAmounts(
             address(this),
             msg.sender, // bot
@@ -191,9 +191,9 @@ contract MakerProtectionContract is GhostBuffer {
         emit RecoveryExecuted(actualCol, actualDebt);
 
         // 3. Sweep ANY remaining balance in this contract to underwriterPool
-        console.log("MPC: calling _sweepRemnant");
+        emit DebugLog("MPC: calling _sweepRemnant", 0);
         _sweepRemnant();
-        console.log("MPC: _handleEmergencyExit done");
+        emit DebugLog("MPC: _handleEmergencyExit done", 0);
     }
 
     function _sweepRemnant() internal {

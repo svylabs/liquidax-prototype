@@ -50,6 +50,9 @@ contract InstantUnderwriterPool is ReentrancyGuard, IUnderwriterPool {
     event PricingParamsUpdated(uint256 poolAPR);
     event PremiumDistributed(uint256 amount);
 
+    event DebugLog(string message, uint256 value);
+    event DebugLogAddr(string message, address value);
+
     constructor(address _manager, address _asset, address _vat, address _spotter) {
         require(_manager != address(0), "Invalid manager");
         require(_asset != address(0), "Invalid asset");
@@ -218,19 +221,19 @@ contract InstantUnderwriterPool is ReentrancyGuard, IUnderwriterPool {
         address collateralAsset,
         uint256 collateralPrice
     ) external override nonReentrant {
-        console.log("Pool: distributeRecovery entered");
-        console.log("Pool: amount (debt)", amount);
-        console.log("Pool: collateralAmount", collateralAmount);
-        console.log("Pool: collateralAsset", collateralAsset);
+        emit DebugLog("Pool: distributeRecovery entered", 0);
+        emit DebugLog("Pool: amount (debt)", amount);
+        emit DebugLog("Pool: collateralAmount", collateralAmount);
+        emit DebugLogAddr("Pool: collateralAsset", collateralAsset);
 
         // 1. Calculate Total Value
         uint256 colValue = (collateralAmount * collateralPrice) / 1e27;
         uint256 totalValue = amount + colValue;
-        console.log("Pool: totalValue", totalValue);
+        emit DebugLog("Pool: totalValue", totalValue);
 
         // 2. Bot gets 0.5% (5/1000)
         uint256 botRewardValue = (totalValue * 5) / 1000;
-        console.log("Pool: botRewardValue", botRewardValue);
+        emit DebugLog("Pool: botRewardValue", botRewardValue);
         
         uint256 botDebtReward = 0;
         uint256 botColReward = 0;
@@ -238,23 +241,23 @@ contract InstantUnderwriterPool is ReentrancyGuard, IUnderwriterPool {
         if (collateralAmount > 0) {
             botColReward = (botRewardValue * 1e27) / collateralPrice;
             if (botColReward > collateralAmount) botColReward = collateralAmount;
-            console.log("Pool: botColReward", botColReward);
+            emit DebugLog("Pool: botColReward", botColReward);
             
             if (collateralAsset != address(0)) {
-                console.log("Pool: calling transferFrom collateralAsset");
+                emit DebugLogAddr("Pool: calling transferFrom collateralAsset", collateralAsset);
                 IERC20(collateralAsset).transferFrom(buffer, address(this), collateralAmount);
                 if (botColReward > 0) {
-                    console.log("Pool: transferring botColReward");
+                    emit DebugLog("Pool: transferring botColReward", botColReward);
                     IERC20(collateralAsset).transfer(bot, botColReward);
                 }
             } else {
-                console.log("Pool: collateralAsset IS native ETH/0x0 - skipping pull for now");
+                emit DebugLog("Pool: collateralAsset IS native ETH/0x0 - skipping pull for now", 0);
                 // TODO: Handle native ETH pull if needed?
             }
         }
 
         if (amount > 0) {
-            console.log("Pool: calling transferFrom asset (debt)");
+            emit DebugLog("Pool: calling transferFrom asset (debt)", amount);
             asset.transferFrom(buffer, address(this), amount);
         }
 
@@ -263,14 +266,14 @@ contract InstantUnderwriterPool is ReentrancyGuard, IUnderwriterPool {
             botDebtReward = botRewardValue - botRewardValueInCol;
             if (botDebtReward > amount) botDebtReward = amount;
             if (botDebtReward > 0) {
-                console.log("Pool: transferring botDebtReward");
+                emit DebugLog("Pool: transferring botDebtReward", botDebtReward);
                 asset.transfer(bot, botDebtReward);
             }
         }
 
         // 3. Accounting
         uint256 netAssetRecovered = amount >= botDebtReward ? amount - botDebtReward : 0;
-        console.log("Pool: netAssetRecovered", netAssetRecovered);
+        emit DebugLog("Pool: netAssetRecovered", netAssetRecovered);
         
         uint256 toReclaim = netAssetRecovered;
         if (toReclaim > bufferBalances[buffer]) {
@@ -278,13 +281,13 @@ contract InstantUnderwriterPool is ReentrancyGuard, IUnderwriterPool {
         }
 
         if (toReclaim > deployedFunds) {
-            console.log("Pool: WARNING toReclaim > deployedFunds", toReclaim, deployedFunds);
+            emit DebugLog("Pool: WARNING toReclaim > deployedFunds", toReclaim);
             toReclaim = deployedFunds;
         }
 
         deployedFunds -= toReclaim;
         bufferBalances[buffer] -= toReclaim;
-        console.log("Pool: distributeRecovery done");
+        emit DebugLog("Pool: distributeRecovery done", 0);
     }
  
     receive() external payable {}

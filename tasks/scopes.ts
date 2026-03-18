@@ -140,6 +140,7 @@ gbufrScope.task("link", "Link a loan to a GhostBuffer")
     .addParam("gbufr", "GhostBuffer name")
     .addOptionalParam("actor", "Signer name (optional, defaults to loan owner)")
     .addParam("scenario", "Path to scenario JSON file")
+    .addFlag("v", "Show detailed transaction events")
     .setAction(async (taskArgs) => {
         await protectVault(taskArgs);
     });
@@ -148,6 +149,7 @@ gbufrScope.task("execute", "Trigger a top-up (rescue) transaction")
     .addParam("loan", "Loan name")
     .addOptionalParam("actor", "Bot signer name")
     .addParam("scenario", "Path to scenario JSON file")
+    .addFlag("v", "Show detailed transaction events")
     .setAction(async (taskArgs) => {
         await topup(taskArgs);
     });
@@ -167,6 +169,7 @@ gbufrScope.task("emergency-exit", "Reclaim capital via strategy if vault is stre
     .addOptionalParam("data", "Extra data for strategy", "0x")
     .addOptionalParam("actor", "Signer name (optional)")
     .addParam("scenario", "Path to scenario JSON file")
+    .addFlag("v", "Show detailed transaction events")
     .setAction(async (taskArgs) => {
         const { emergencyExit } = require("../scripts/actors/bot");
         await emergencyExit(taskArgs);

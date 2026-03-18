@@ -48,6 +48,7 @@ export const log = {
     error: (msg: string) => console.error(`[ERROR] ${msg}`),
     warn: (msg: string) => console.warn(`[WARNING] ${msg}`),
     success: (msg: string) => console.log(`[SUCCESS] ${msg}`),
+    debug: (msg: string) => console.log(`[DEBUG] ${msg}`),
 };
 
 export interface ActorData {
@@ -192,6 +193,29 @@ export function recordSequence(
         console.log(`[INFO] Action recorded in scenario sequence (${status}).`);
     } catch (err: any) {
         console.warn(`[WARNING] Failed to record sequence: ${err.message}`);
+    }
+}
+export function printDebugLogs(receipt: any) {
+    const { ethers } = require("hardhat");
+    const iface = new ethers.Interface([
+        "event DebugLog(string message, uint256 value)",
+        "event DebugLogAddr(string message, address value)",
+        "event DebugLogBytes(string message, bytes data)"
+    ]);
+
+    for (const l of receipt.logs) {
+        try {
+            const parsed = iface.parseLog(l);
+            if (parsed?.name === "DebugLog") {
+                log.debug(`> ${parsed.args.message}${parsed.args.value !== 0n ? ` (value: ${parsed.args.value.toString()})` : ""}`);
+            } else if (parsed?.name === "DebugLogAddr") {
+                log.debug(`> ${parsed.args.message} (addr: ${parsed.args.value})`);
+            } else if (parsed?.name === "DebugLogBytes") {
+                log.debug(`> ${parsed.args.message} (data: ${parsed.args.data})`);
+            }
+        } catch (e) {
+            // Ignore logs that don't match the interface
+        }
     }
 }
 

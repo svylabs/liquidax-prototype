@@ -21,7 +21,7 @@ import {
     DAI,
     MCD_SPOTTER
 } from "../../test/addresses";
-import { getWallet, log, loadScenario, updateScenarioActor, getActor } from "./actor-utils";
+import { getWallet, log, loadScenario, updateScenarioActor, getActor, printDebugLogs } from "./actor-utils";
 
 interface OpenVaultArgs {
     name: string;
@@ -166,6 +166,8 @@ interface ProtectVaultArgs {
     gbufr: string;
     scenario: string;
     actor?: string;
+    v?: boolean;
+    verbose?: boolean;
 }
 
 export async function protectVault(params: ProtectVaultArgs) {
@@ -226,7 +228,18 @@ export async function protectVault(params: ProtectVaultArgs) {
             gasLimit: 800_000
         });
     }
-    await tx.wait();
+    try {
+        const receipt = await tx.wait();
+        if (params.v || params.verbose) {
+            printDebugLogs(receipt);
+        }
+    } catch (e: any) {
+        if ((params.v || params.verbose) && e.receipt) {
+            log.error("Transaction REVERTED. Printing debug logs:");
+            printDebugLogs(e.receipt);
+        }
+        throw e;
+    }
 
     log.success(`Vault ${cdpId} (Loan: ${loanName}) protected! Ownership transferred to ${protectionAddr} (Gbufr: ${gbufrName})`);
 

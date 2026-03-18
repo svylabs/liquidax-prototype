@@ -1,5 +1,5 @@
 // import { ethers } from "hardhat";
-import { getWallet, parseArgs, log, loadScenario, updateScenarioActor, getActor } from "./actor-utils";
+import { getWallet, parseArgs, log, loadScenario, updateScenarioActor, getActor, printDebugLogs } from "./actor-utils";
 import {
     MCD_VAT,
     MCD_SPOTTER,
@@ -239,6 +239,8 @@ interface TopupArgs {
     actor?: string;
     loan: string;
     scenario: string;
+    verbose?: boolean;
+    v?: boolean;
 }
 
 export async function topup(params: TopupArgs) {
@@ -290,7 +292,19 @@ export async function topup(params: TopupArgs) {
         gasLimit: 8_000_000
     });
     log.info(`Tx hash: ${tx.hash}`);
-    const receipt = await tx.wait();
+    let receipt;
+    try {
+        receipt = await tx.wait();
+        if (params.verbose) {
+            printDebugLogs(receipt);
+        }
+    } catch (e: any) {
+        if (params.verbose && e.receipt) {
+            log.error("Transaction REVERTED. Printing debug logs:");
+            printDebugLogs(e.receipt);
+        }
+        throw e;
+    }
 
     const eventIface = new ethers.Interface([
         "event RescueExecuted(uint256 hfBefore, uint256 hfAfter, uint256 amount)",
@@ -484,9 +498,9 @@ export async function exitProtection(params: { loan: string, scenario: string, a
     return { success: true };
 }
 
-export async function emergencyExit(params: { loan: string, strategy: string, data?: string, scenario: string, actor?: string }) {
+export async function emergencyExit(params: { loan: string, strategy: string, data?: string, scenario: string, actor?: string, v?: boolean, verbose?: boolean }) {
     const { ethers } = require("hardhat");
-    const { loan: loanName, strategy: strategyName, data = "0x", scenario: scenarioPath, actor: actorName } = params;
+    const { loan: loanName, strategy: strategyName, data = "0x", scenario: scenarioPath, actor: actorName, v, verbose } = params;
 
     const scenario = loadScenario(scenarioPath);
     const loan = scenario.parameters.loans?.[loanName];
@@ -507,7 +521,19 @@ export async function emergencyExit(params: { loan: string, strategy: string, da
 
     log.info(`Triggering emergency exit for loan ${loanName} using strategy ${strategyName}...`);
     const tx = await protection.emergencyExit(strategyAddr, data, { gasLimit: 5_000_000 });
-    const receipt = await tx.wait();
+    let receipt;
+    try {
+        receipt = await tx.wait();
+        if (v || verbose) {
+            printDebugLogs(receipt);
+        }
+    } catch (e: any) {
+        if ((v || verbose) && e.receipt) {
+            log.error("Transaction REVERTED. Printing debug logs:");
+            printDebugLogs(e.receipt);
+        }
+        throw e;
+    }
 
     const eventIface = new ethers.Interface([
         "event RecoveryExecuted(uint256 collateralRecovered, uint256 debtRecovered)"

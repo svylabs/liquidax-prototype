@@ -62,6 +62,10 @@ contract GhostBuffer is ReentrancyGuard {
     event PremiumClaimed(address indexed underwriter, uint256 amount);
     event DebugPay(address indexed caller, address indexed treasury, uint256 amount, uint256 balance);
 
+    event DebugLog(string message, uint256 value);
+    event DebugLogAddr(string message, address value);
+    event DebugLogBytes(string message, bytes data);
+
 
     constructor(
         address _borrower,
@@ -250,15 +254,15 @@ contract GhostBuffer is ReentrancyGuard {
      * @dev Allows underwriters to recover funds via a strategy if the vault is stressed at expiry.
      */
     function emergencyExit(address recoveryStrategy, bytes calldata data) external nonReentrant {
-        console.log("GhostBuffer: entered emergencyExit");
+        emit DebugLog("GhostBuffer: emergencyExit entered", 0);
         require(isExpired(), "Protection not yet expired");
-        console.log("GhostBuffer: passed isExpired");
+        emit DebugLog("GhostBuffer: passed isExpired", 0);
         require(recoveryStrategy != address(0), "Invalid strategy");
         
         activeStrategy = recoveryStrategy;
-        console.log("GhostBuffer: calling _handleEmergencyExit");
+        emit DebugLogAddr("GhostBuffer: calling _handleEmergencyExit", recoveryStrategy);
         _handleEmergencyExit(recoveryStrategy, data);
-        console.log("GhostBuffer: _handleEmergencyExit returned");
+        emit DebugLog("GhostBuffer: _handleEmergencyExit returned", 0);
         activeStrategy = address(0);
     }
 
