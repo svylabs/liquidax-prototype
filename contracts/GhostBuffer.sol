@@ -273,7 +273,7 @@ contract GhostBuffer is ReentrancyGuard {
     /**
      * @dev Allows authorized entities to return capital to the buffer.
      */
-    function reclaim(uint256 amount) external payable nonReentrant {
+    function reclaim(uint256 amount) external payable {
         require(isActivated, "Buffer not activated");
         asset.transferFrom(msg.sender, address(this), amount);
         

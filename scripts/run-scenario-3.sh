@@ -24,7 +24,7 @@ npx hardhat loan open --name loan_S3 --actor Alice_S3 --eth 10 --dai 10000 --sce
 
 npx hardhat gbufr deploy-strategy --name SimpleDiscountRecoveryStrategy --scenario $SCEN --network localnet
 npx hardhat gbufr setup --name gbufr_S3 --loan loan_S3 --mechanism CollateralInjection --strategy OneShot --duration 1 --scenario $SCEN --network localnet
-npx hardhat gbufr link --loan loan_S3 --gbufr gbufr_S3 --scenario $SCEN --network localnet
+npx hardhat gbufr link --loan loan_S3 --gbufr gbufr_S3 --scenario $SCEN --v --network localnet
 
 SCENARIO=$SCEN ACTOR=Alice_S3 AMOUNT=10 npx hardhat run scripts/wrap-eth.ts --network localnet
 npx hardhat pool stake --name WethPool_S3 --actor Alice_S3 --amount 5.0 --scenario $SCEN --network localnet
@@ -34,8 +34,8 @@ npx hardhat pool fund --name WethPool_S3 --actor Alice_S3 --amount 1.0 --duratio
 echo "## 4. Stress, Expiry & Recovery"
 npx hardhat oracle update --price 1050 --scenario $SCEN --network localnet
 npx hardhat gbufr introspect --loan loan_S3 --scenario $SCEN --network localnet
-npx hardhat gbufr execute --loan loan_S3 --scenario $SCEN --network localnet
+npx hardhat gbufr execute --loan loan_S3 --scenario $SCEN --v --network localnet
 npx hardhat oracle forward --seconds 86401 --network localnet
-npx hardhat gbufr emergency-exit --loan loan_S3 --strategy SimpleDiscountRecoveryStrategy --scenario $SCEN --network localnet
+npx hardhat gbufr emergency-exit --loan loan_S3 --strategy SimpleDiscountRecoveryStrategy --scenario $SCEN --v --network localnet
 
 echo "Scenario 3 Execution Complete"

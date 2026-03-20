@@ -35,6 +35,13 @@ contract MakerProtectionContract is GhostBuffer {
     event Reclaimed(uint256 amount);
     event RecoveryExecuted(uint256 collateralRecovered, uint256 debtRecovered);
 
+    event EmergencyRecoveryDetails(
+        uint256 collateralAvailable,
+        uint256 debtReclaimable,
+        uint256 totalDeficit,
+        uint256 priceRay
+    );
+
     constructor(
         address _borrower,
         uint256 _fillDuration,
@@ -150,6 +157,7 @@ contract MakerProtectionContract is GhostBuffer {
 
         emit DebugLog("MPC: collateralAvailable", collateralAvailable);
         emit DebugLog("MPC: debtReclaimable", debtReclaimable);
+        emit EmergencyRecoveryDetails(collateralAvailable, debtReclaimable, totalUsed, priceRay);
 
         IRecoveryStrategy strategyContract = IRecoveryStrategy(recoveryStrategy);
         address collateralToken = useEthJoin ? address(0) : (address(gemJoin) != address(0) ? address(gemJoin.gem()) : address(0));
@@ -171,13 +179,23 @@ contract MakerProtectionContract is GhostBuffer {
         uint256 colAfter = collateralToken == address(0) ? address(this).balance : IERC20(collateralToken).balanceOf(address(this));
         uint256 debtAfter = asset.balanceOf(address(this));
 
-        uint256 actualCol = colAfter > colBefore ? colAfter - colBefore : 0;
-        uint256 actualDebt = debtAfter > debtBefore ? debtAfter - debtBefore : 0;
+        uint256 actualCol = 0;
+        uint256 actualDebt = 0;
+
+        if (collateralToken == address(asset)) {
+            // Both are the same token (e.g. WETH). The total increase is actualCol.
+            actualCol = colAfter > colBefore ? colAfter - colBefore : 0;
+            actualDebt = 0; 
+            emit DebugLog("MPC: Recovery same-token detected, totalCol", actualCol);
+        } else {
+            actualCol = colAfter > colBefore ? colAfter - colBefore : 0;
+            actualDebt = debtAfter > debtBefore ? debtAfter - debtBefore : 0;
+        }
 
         emit DebugLog("MPC: actualCol", actualCol);
         emit DebugLog("MPC: actualDebt", actualDebt);
         
-        // 2. Distribute recovered amounts (can go to bot, underwriters, etc.)
+        // 2. Distribute recovered amounts
         emit DebugLog("MPC: calling distributeRecoveredAmounts", 0);
         strategyContract.distributeRecoveredAmounts(
             address(this),
@@ -445,8 +463,6 @@ contract MakerProtectionContract is GhostBuffer {
         (, uint256 mat) = spotter.ilks(ilk);
 
         uint256 totalCollateralValueRAD = ink * getCurrentPrice(ilk);
-        // We want to reduce collateral to reach targetHF (Optimization)
-        // targetCollateralValue = (targetHF * Debt * mat)
         uint256 targetCollateralRAD = (targetHF * (art * rate) * mat) / (1e18 * 1e27);
         
         if (totalCollateralValueRAD <= targetCollateralRAD) return;
@@ -458,9 +474,15 @@ contract MakerProtectionContract is GhostBuffer {
         if (ethToWithdraw > deficit) ethToWithdraw = deficit;
 
         if (ethToWithdraw > 0) {
-            // Note: Reclaiming collateral from Maker requires drawing it out.
             cdpManager.frob(cdpId, -int256(ethToWithdraw), 0);
             
+            // Move from urn.gem to mpc.gem in Vat
+            cdpManager.flux(cdpId, address(this), ethToWithdraw);
+            
+            // Exit from vat.gem to mpc (WETH)
+            vat.hope(address(gemJoin));
+            gemJoin.exit(address(this), ethToWithdraw);
+
             emit Reclaimed(ethToWithdraw);
             emit RebalanceExecuted(currentHF, getHealthFactor(), ethToWithdraw);
         }

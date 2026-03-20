@@ -25,7 +25,7 @@ npx hardhat loan open --name loan_S4 --actor Alice_S4 --eth 10 --dai 10000 --sce
 
 npx hardhat gbufr deploy-strategy --name SimpleDiscountRecoveryStrategy --scenario $SCEN --network localnet
 npx hardhat gbufr setup --name gbufr_S4 --loan loan_S4 --mechanism RepayDebt --strategy OneShot --duration 1 --scenario $SCEN --network localnet
-npx hardhat gbufr link --loan loan_S4 --gbufr gbufr_S4 --scenario $SCEN --network localnet
+npx hardhat gbufr link --loan loan_S4 --gbufr gbufr_S4 --scenario $SCEN --v --network localnet
 
 npx hardhat pool stake --name DaiPool_S4 --actor Bob_S4 --amount 20000 --scenario $SCEN --network localnet
 npx hardhat pool fund --name DaiPool_S4 --actor Alice_S4 --amount 2500.0 --duration 86400 --gbufr gbufr_S4 --scenario $SCEN --network localnet
@@ -33,8 +33,8 @@ npx hardhat pool fund --name DaiPool_S4 --actor Alice_S4 --amount 2500.0 --durat
 echo "## 4. Stress, Expiry & Recovery"
 npx hardhat oracle update --price 1050 --scenario $SCEN --network localnet
 npx hardhat gbufr introspect --loan loan_S4 --scenario $SCEN --network localnet
-npx hardhat gbufr execute --loan loan_S4 --scenario $SCEN --network localnet
+npx hardhat gbufr execute --loan loan_S4 --scenario $SCEN --v --network localnet
 npx hardhat oracle forward --seconds 86401 --network localnet
-npx hardhat gbufr emergency-exit --loan loan_S4 --strategy SimpleDiscountRecoveryStrategy --scenario $SCEN --network localnet
+npx hardhat gbufr emergency-exit --loan loan_S4 --strategy SimpleDiscountRecoveryStrategy --scenario $SCEN --v --network localnet
 
 echo "Scenario 4 Execution Complete"

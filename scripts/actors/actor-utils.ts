@@ -195,27 +195,101 @@ export function recordSequence(
         console.warn(`[WARNING] Failed to record sequence: ${err.message}`);
     }
 }
-export function printDebugLogs(receipt: any) {
+export async function printDebugLogs(receiptOrHash: any) {
     const { ethers } = require("hardhat");
+
+    let logs: any[] = [];
+
+    if (!receiptOrHash) return;
+
+    if (typeof receiptOrHash === "string" || (!receiptOrHash.logs && receiptOrHash.hash)) {
+        // It's a hash or a reverted receipt without logs, try to get a trace
+        const hash = typeof receiptOrHash === "string" ? receiptOrHash : receiptOrHash.hash;
+        try {
+            const trace = await ethers.provider.send("debug_traceTransaction", [
+                hash,
+                { disableMemory: false, disableStack: false, disableStorage: true }
+            ]);
+
+            if (trace && trace.structLogs) {
+                logs = parseTraceLogs(trace.structLogs);
+            }
+        } catch (e: any) {
+            log.error(`Failed to fetch trace for ${hash}: ${e.message}`);
+        }
+    } else if (receiptOrHash.logs) {
+        logs = receiptOrHash.logs;
+    }
+
+    if (logs.length === 0) return;
+
     const iface = new ethers.Interface([
         "event DebugLog(string message, uint256 value)",
         "event DebugLogAddr(string message, address value)",
         "event DebugLogBytes(string message, bytes data)"
     ]);
 
-    for (const l of receipt.logs) {
+    for (const logItem of logs) {
         try {
-            const parsed = iface.parseLog(l);
-            if (parsed?.name === "DebugLog") {
-                log.debug(`> ${parsed.args.message}${parsed.args.value !== 0n ? ` (value: ${parsed.args.value.toString()})` : ""}`);
-            } else if (parsed?.name === "DebugLogAddr") {
-                log.debug(`> ${parsed.args.message} (addr: ${parsed.args.value})`);
-            } else if (parsed?.name === "DebugLogBytes") {
-                log.debug(`> ${parsed.args.message} (data: ${parsed.args.data})`);
+            // If it's a trace log, it's already a decoded string from parseTraceLogs
+            if (typeof logItem === "string") {
+                log.debug(`> ${logItem}`);
+                continue;
+            }
+
+            const parsed = iface.parseLog(logItem);
+            if (parsed) {
+                const { name, args } = parsed;
+                if (name === "DebugLog") {
+                    log.debug(`> ${args[0]}${args[1] !== 0n ? ` (value: ${args[1].toString()})` : ""}`);
+                } else if (name === "DebugLogAddr") {
+                    log.debug(`> ${args[0]} (addr: ${args[1]})`);
+                } else if (name === "DebugLogBytes") {
+                    log.debug(`> ${args[0]} (data: ${args[2]})`);
+                }
             }
         } catch (e) {
-            // Ignore logs that don't match the interface
+            // Not a DebugLog event, ignore
         }
     }
+}
+
+function parseTraceLogs(structLogs: any[]): string[] {
+    const debugLogs: string[] = [];
+
+    function hexToString(hex: string) {
+        let str = "";
+        for (let i = 0; i < hex.length; i += 2) {
+            const charCode = parseInt(hex.substring(i, 2), 16);
+            if (charCode >= 32 && charCode <= 126) {
+                str += String.fromCharCode(charCode);
+            }
+        }
+        return str;
+    }
+
+    for (const logItem of structLogs) {
+        if (logItem.op.startsWith("LOG")) {
+            const stack = logItem.stack;
+            const memory = logItem.memory;
+
+            if (!stack || stack.length < 2) continue;
+
+            // LOGn opcodes: [..., offset, length] are top of stack
+            const memOffset = parseInt(stack[stack.length - 1], 16);
+            const memLen = parseInt(stack[stack.length - 2], 16);
+
+            if (memLen > 0 && memory) {
+                const fullMemory = memory.join("");
+                const dataHex = fullMemory.substring(memOffset * 2, (memOffset + memLen) * 2);
+                const decoded = hexToString(dataHex);
+                // Basic heuristic to skip purely non-textual data
+                if (decoded.length > 5) {
+                    debugLogs.push(decoded.trim());
+                }
+            }
+        }
+    }
+    return debugLogs;
 }
 

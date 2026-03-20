@@ -12,15 +12,15 @@ async function main() {
     console.log("Deployer balance:", ethers.formatEther(await ethers.provider.getBalance(deployer.address)));
 
     for (const actor of scenario.actors) {
-        console.log(`Funding ${actor.name} (${actor.address}) with 10 ETH...`);
+        console.log(`Funding ${actor.name} (${actor.address}) with 50 ETH...`);
         const bal = await ethers.provider.getBalance(actor.address);
-        if (bal < ethers.parseEther("1.0")) {
+        if (bal < ethers.parseEther("50.0")) {
             const tx = await deployer.sendTransaction({
                 to: actor.address,
-                value: ethers.parseEther("10.0")
+                value: ethers.parseEther("50.0") - bal
             });
             await tx.wait();
-            console.log(`[SUCCESS] ${actor.name} funded with 10 ETH`);
+            console.log(`[SUCCESS] ${actor.name} funded with 50 ETH`);
         } else {
             console.log(`${actor.name} already has ${ethers.formatEther(bal)} ETH`);
         }

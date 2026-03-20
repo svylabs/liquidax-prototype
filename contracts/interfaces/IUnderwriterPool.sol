@@ -6,6 +6,15 @@ pragma solidity ^0.8.20;
  * @dev Interface for UnderwriterPools to handle recovery accounting.
  */
 interface IUnderwriterPool {
+    event RecoveryDistributed(
+        address indexed buffer,
+        address indexed bot,
+        uint256 debtRecovered,
+        uint256 collateralRecovered,
+        uint256 botReward,
+        uint256 netProfit
+    );
+
     /**
      * @notice Distributes recovered funds from a protection contract.
      * @param bot The address of the bot to reward.

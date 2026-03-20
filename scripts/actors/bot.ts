@@ -525,19 +525,15 @@ export async function emergencyExit(params: { loan: string, strategy: string, da
     try {
         receipt = await tx.wait();
         if (v || verbose) {
-            printDebugLogs(receipt);
+            await printDebugLogs(receipt);
         }
     } catch (e: any) {
         if ((v || verbose) && e.receipt) {
             log.error("Transaction REVERTED. Printing debug logs:");
-            printDebugLogs(e.receipt);
+            await printDebugLogs(e.receipt);
         }
         throw e;
     }
-
-    const eventIface = new ethers.Interface([
-        "event RecoveryExecuted(uint256 collateralRecovered, uint256 debtRecovered)"
-    ]);
 
     const gbufrName = loan.gbufrName;
     const gbufr = scenario.parameters.gbufrs?.[gbufrName];
@@ -545,18 +541,58 @@ export async function emergencyExit(params: { loan: string, strategy: string, da
     const colSymbol = "WETH"; // Assuming WETH for Maker collateral for now or we could derive it
     const debtSymbol = "DAI";
 
+    const mpcIface = new ethers.Interface([
+        "event EmergencyRecoveryDetails(uint256 collateralAvailable, uint256 debtReclaimable, uint256 totalDeficit, uint256 priceRay)"
+    ]);
+    const poolIface = new ethers.Interface([
+        "event RecoveryDistributed(address indexed buffer, address indexed bot, uint256 debtRecovered, uint256 collateralRecovered, uint256 botReward, uint256 netProfit)"
+    ]);
+
+    let details: any = null;
+    let distribution: any = null;
+
     for (const l of receipt.logs) {
         try {
-            const parsed = eventIface.parseLog(l);
-            if (parsed?.name === "RecoveryExecuted") {
-                const { collateralRecovered, debtRecovered } = parsed.args;
-                log.success(`Emergency Recovery Completed!`);
-                log.info(`Amount Recovered: ${ethers.formatEther(collateralRecovered)} ${colSymbol}, ${ethers.formatEther(debtRecovered)} ${debtSymbol}`);
+            const parsedDetails = mpcIface.parseLog(l);
+            if (parsedDetails?.name === "EmergencyRecoveryDetails") {
+                details = parsedDetails.args;
+            }
+        } catch (e) { }
+        try {
+            const parsedPool = poolIface.parseLog(l);
+            if (parsedPool?.name === "RecoveryDistributed") {
+                distribution = parsedPool.args;
             }
         } catch (e) { }
     }
 
-    log.success(`Emergency exit triggered for loan ${loanName}`);
+    if (details) {
+        const { collateralAvailable, debtReclaimable, totalDeficit, priceRay } = details;
+        log.info(`--- Recovery Audit ---`);
+        log.info(`Target Deficit: ${ethers.formatUnits(totalDeficit, 18)} ${mechanism === "CollateralInjection" ? colSymbol : debtSymbol}`);
+        log.info(`Vault Price: $${(Number(priceRay) / 1e27).toFixed(2)}`);
+
+        if (mechanism === "CollateralInjection") {
+            log.info(`Vault Available Collateral: ${ethers.formatEther(collateralAvailable)} ${colSymbol}`);
+            if (collateralAvailable < totalDeficit) {
+                log.warn(`Reason for partial recovery: Vault safety margin (5%) reached. Cannot withdraw more ${colSymbol}.`);
+            }
+        } else {
+            // RepayDebt logic
+            log.info(`Vault Reclaimable Debt: ${ethers.formatUnits(debtReclaimable, 18)} ${debtSymbol}`);
+        }
+    }
+
+    if (distribution) {
+        const { debtRecovered, collateralRecovered, botReward, netProfit } = distribution;
+        log.success(`Recovery Assets Distributed:`);
+        if (debtRecovered > 0n) log.info(` - Debt Recovered: ${ethers.formatEther(debtRecovered)} ${debtSymbol}`);
+        if (collateralRecovered > 0n) log.info(` - Collateral Recovered: ${ethers.formatEther(collateralRecovered)} ${colSymbol}`);
+        log.info(` - Bot Reward Value: $${ethers.formatEther(botReward)}`);
+        log.info(` - Net Pool Profit: $${ethers.formatEther(netProfit)}`);
+    }
+
+    log.success(`Emergency exit completed for loan ${loanName}`);
     return { success: true, txHash: tx.hash };
 }
 

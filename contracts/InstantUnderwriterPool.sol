@@ -220,7 +220,7 @@ contract InstantUnderwriterPool is ReentrancyGuard, IUnderwriterPool {
         uint256 collateralAmount, 
         address collateralAsset,
         uint256 collateralPrice
-    ) external override nonReentrant {
+    ) external override {
         emit DebugLog("Pool: distributeRecovery entered", 0);
         emit DebugLog("Pool: amount (debt)", amount);
         emit DebugLog("Pool: collateralAmount", collateralAmount);
@@ -272,7 +272,14 @@ contract InstantUnderwriterPool is ReentrancyGuard, IUnderwriterPool {
         }
 
         // 3. Accounting
-        uint256 netAssetRecovered = amount >= botDebtReward ? amount - botDebtReward : 0;
+        // If collateral is the base asset (CollateralInjection), we use it for accounting
+        uint256 netAssetRecovered = 0;
+        if (collateralAsset == address(asset)) {
+            netAssetRecovered = collateralAmount > botColReward ? collateralAmount - botColReward : 0;
+        } else {
+            netAssetRecovered = amount > botDebtReward ? amount - botDebtReward : 0;
+        }
+        
         emit DebugLog("Pool: netAssetRecovered", netAssetRecovered);
         
         uint256 toReclaim = netAssetRecovered;
@@ -287,6 +294,23 @@ contract InstantUnderwriterPool is ReentrancyGuard, IUnderwriterPool {
 
         deployedFunds -= toReclaim;
         bufferBalances[buffer] -= toReclaim;
+
+        // Calculate netProfit:
+        // For CollateralInjection: (collateralValue - botRewardValue) - (toReclaim * price)
+        // For RepayDebt: (amountRecovered + colValue - botRewardValue) - toReclaim
+        uint256 recoveredValue = amount + colValue;
+        uint256 totalCost = (collateralAsset == address(asset)) ? (toReclaim * collateralPrice / 1e27) : toReclaim;
+        uint256 netProfit = recoveredValue > (botRewardValue + totalCost) ? recoveredValue - (botRewardValue + totalCost) : 0;
+
+        emit RecoveryDistributed(
+            buffer,
+            bot,
+            amount,
+            collateralAmount,
+            botRewardValue,
+            netProfit
+        );
+
         emit DebugLog("Pool: distributeRecovery done", 0);
     }
  

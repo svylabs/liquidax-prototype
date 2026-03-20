@@ -231,12 +231,12 @@ export async function protectVault(params: ProtectVaultArgs) {
     try {
         const receipt = await tx.wait();
         if (params.v || params.verbose) {
-            printDebugLogs(receipt);
+            await printDebugLogs(receipt);
         }
     } catch (e: any) {
         if ((params.v || params.verbose) && e.receipt) {
             log.error("Transaction REVERTED. Printing debug logs:");
-            printDebugLogs(e.receipt);
+            await printDebugLogs(e.receipt);
         }
         throw e;
     }
