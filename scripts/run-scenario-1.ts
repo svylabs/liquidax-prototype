@@ -54,7 +54,7 @@ async function main() {
     run(`npx hardhat gbufr introspect --loan ${loanName} --scenario ${scenario} --network ${network}${vFlag}`);
 
     console.log("--- EMERGENCY EXIT ---");
-    run(`npx hardhat gbufr emergency-exit --loan ${loanName} --strategy SimpleDiscountRecoveryStrategy --scenario ${scenario} --network ${network}${vShort}`);
+    run(`npx hardhat gbufr emergency-exit --loan ${loanName} --scenario ${scenario} --network ${network}${vShort}`);
 
     console.log("--- FINAL STATUS ---");
     run(`npx hardhat gbufr introspect --loan ${loanName} --scenario ${scenario} --network ${network}${vFlag}`);

@@ -4,12 +4,14 @@ pragma solidity ^0.8.20;
 import "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 
 contract ERC20Mock is ERC20 {
-    constructor(string memory name, string memory symbol, address initialAccount, uint256 initialBalance) ERC20(name, symbol) {
-        _mint(initialAccount, initialBalance);
-    }
+    constructor(string memory name, string memory symbol) ERC20(name, symbol) {}
 
     function mint(address account, uint256 amount) public {
         _mint(account, amount);
+    }
+
+    function burn(address account, uint256 amount) public {
+        _burn(account, amount);
     }
 }
 
@@ -74,4 +76,53 @@ contract MockUnderwriterPool {
     ) external {
         lastRecovery = Recovery(buffer, bot, amount, collateralAmount, collateralAsset, collateralPrice);
     }
+}
+
+contract VatMock {
+    struct Ilk {
+        uint256 Art;
+        uint256 rate;
+        uint256 spot;
+        uint256 line;
+        uint256 dust;
+    }
+    struct Urn {
+        uint256 ink;
+        uint256 art;
+    }
+    mapping(bytes32 => Ilk) public ilks;
+    mapping(bytes32 => mapping(address => uint256)) public gem;
+    mapping(bytes32 => mapping(address => Urn)) public urns;
+
+    function setIlk(bytes32 ilk, uint256 Art, uint256 rate, uint256 spot, uint256 line, uint256 dust) external {
+        ilks[ilk] = Ilk(Art, rate, spot, line, dust);
+    }
+    
+    function setUrn(bytes32 ilk, address u, uint256 ink, uint256 art) external {
+        urns[ilk][u] = Urn(ink, art);
+    }
+
+    function flux(bytes32 ilk, address src, address dst, uint256 wad) external {}
+    function move(address src, address dst, uint256 rad) external {}
+}
+
+contract SpotterMock {
+    struct Ilk {
+        address pip;
+        uint256 mat;
+    }
+    mapping(bytes32 => Ilk) public ilks;
+    uint256 public par = 1e27;
+
+    function setIlk(bytes32 ilk, address pip, uint256 mat) external {
+        ilks[ilk] = Ilk(pip, mat);
+    }
+    function setPar(uint256 _par) external {
+        par = _par;
+    }
+}
+
+contract ProtocolTreasuryMock {
+    function collectFee(address, uint256, uint256) external payable {}
+    function governance() external view returns (address) { return address(0); }
 }

@@ -165,7 +165,6 @@ gbufrScope.task("exit", "Reclaim underwriter capital after protection expiry (St
 
 gbufrScope.task("emergency-exit", "Reclaim capital via strategy if vault is stressed at expiry")
     .addParam("loan", "Loan name")
-    .addParam("strategy", "Strategy address or name")
     .addOptionalParam("data", "Extra data for strategy", "0x")
     .addOptionalParam("actor", "Signer name (optional)")
     .addParam("scenario", "Path to scenario JSON file")
@@ -190,6 +189,7 @@ poolScope.task("deploy", "Deploy a new InstantUnderwriterPool")
     .addParam("name", "Name of the pool")
     .addParam("actor", "Manager name")
     .addOptionalParam("asset", "Asset name (DAI, WETH)", "DAI")
+    .addOptionalParam("strategy", "Predefined recovery strategy name")
     .addParam("scenario", "Path to scenario JSON file")
     .setAction(async (taskArgs) => {
         const { deployPool } = require("../scripts/actors/pool");
@@ -214,9 +214,28 @@ poolScope.task("fund", "Request liquidity for a vault from a pool")
     .addOptionalParam("loan", "Loan name")
     .addOptionalParam("gbufr", "Gbufr name")
     .addParam("scenario", "Path to scenario JSON file")
-    .setAction(async (taskArgs) => {
+    .setAction(async (taskArgs: any) => {
         const { buyProtectionFromPool } = require("../scripts/actors/pool");
         await buyProtectionFromPool(taskArgs);
+    });
+
+poolScope.task("withdraw-fees", "Withdraw accrued fees from the pool")
+    .addOptionalParam("actor", "Actor name", "Bob_S1")
+    .addOptionalParam("scenario", "Scenario file", "scenarios/run-scenario-1.json")
+    .addOptionalParam("name", "Pool name", "MainPool")
+    .setAction(async (taskArgs: any) => {
+        const { withdrawFeesFromPool } = require("../scripts/actors/pool");
+        await withdrawFeesFromPool(taskArgs);
+    });
+
+poolScope.task("withdraw-stake", "Withdraw deposited stake from the pool")
+    .addOptionalParam("actor", "Actor name", "Bob_S1")
+    .addOptionalParam("scenario", "Scenario file", "scenarios/run-scenario-1.json")
+    .addOptionalParam("name", "Pool name", "MainPool")
+    .addParam("amount", "Amount to withdraw")
+    .setAction(async (taskArgs: any) => {
+        const { withdrawStakeFromPool } = require("../scripts/actors/pool");
+        await withdrawStakeFromPool(taskArgs);
     });
 
 // --- Oracle Scope ---

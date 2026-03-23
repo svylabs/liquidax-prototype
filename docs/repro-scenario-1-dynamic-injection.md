@@ -69,7 +69,7 @@ Maker setup complete.
 
 ```bash
 # Deploy WETH Pool
-npx hardhat pool deploy --name WethPool_S1 --asset WETH --actor Alice_S1 --scenario scenarios/scenario-1-reverify.json --network localnet
+npx hardhat pool deploy --name WethPool_S1 --asset WETH --strategy SimpleDiscountRecoveryStrategy --actor Alice_S1 --scenario scenarios/scenario-1-reverify.json --network localnet
 ```
 **Output:**
 ```text
@@ -182,12 +182,35 @@ npx hardhat oracle forward --seconds 86401 --network localnet
 
 ```bash
 # Recover Capital
-npx hardhat gbufr emergency-exit --loan loan_S1 --strategy SimpleDiscountRecoveryStrategy --scenario scenarios/scenario-1-reverify.json --network localnet
+npx hardhat gbufr emergency-exit --loan loan_S1 --scenario scenarios/scenario-1-reverify.json --network localnet
 ```
 **Output:**
 ```text
-[INFO] Triggering emergency exit for loan loan_S1 using strategy SimpleDiscountRecoveryStrategy...
+[INFO] Triggering emergency exit for loan loan_S1...
 [SUCCESS] Emergency Recovery Completed!
 [INFO] Amount Recovered: 0.0 WETH, 0.0 DAI
 [SUCCESS] Emergency exit triggered for loan loan_S1
+```
+
+## 5. Underwriter Liquidity Recovery
+After the emergency recovery, the pool has reclaimed the assets. Underwriters can now withdraw their accrued fees and original stake (including any recovered collateral).
+
+```bash
+# Bob withdraws fees (accrued premium from Alice's protection purchase)
+npx hardhat pool withdraw-fees --name WethPool_S1 --actor Bob_S1 --scenario scenarios/scenario-1-reverify.json --network localnet
+```
+**Output:**
+```text
+[INFO] Bob_S1 withdrawing 0.000410958904109589 WETH fees from pool 'WethPool_S1'...
+[SUCCESS] Successfully withdrawn fees for Bob_S1 from pool 'WethPool_S1'
+```
+
+```bash
+# Bob withdraws his original stake
+npx hardhat pool withdraw-stake --name WethPool_S1 --actor Bob_S1 --amount 15.0 --scenario scenarios/scenario-1-reverify.json --network localnet
+```
+**Output:**
+```text
+[INFO] Bob_S1 withdrawing 15.0 WETH stake from pool 'WethPool_S1'...
+[SUCCESS] Successfully withdrawn 15.0 WETH stake for Bob_S1 from pool 'WethPool_S1'
 ```

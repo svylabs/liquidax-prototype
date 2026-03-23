@@ -1,0 +1,74 @@
+WARNING: You are currently using Node.js v23.6.1, which is not supported by Hardhat. This can lead to unexpected behavior. See https://v2.hardhat.org/nodejs-versions
+
+
+[dotenv@17.2.3] injecting env (3) from .env -- tip: 🔐 prevent committing .env to code: https://dotenvx.com/precommit
+[dotenv@17.2.3] injecting env (0) from .env -- tip: 🔄 add secrets lifecycle management: https://dotenvx.com/ops
+
+
+  InstantUnderwriterPool - Multi-Asset & Fees
+    1) should allow staking and tracking principal
+    2) should distribute premiums and allow fee withdrawal
+    3) should handle multi-asset recovery and pro-rata withdrawal
+Pool: requestLiquidity for 0x5e9a2fddf58500ca5304d1d2f05e439cb1472e15
+Pool: collateral 100000000000000000000
+Pool: duration 86400
+Pool: msg.value 100000000000000000
+    4) should use pool's predefined strategy in GhostBuffer
+
+
+  0 passing (770ms)
+  4 failing
+
+  1) InstantUnderwriterPool - Multi-Asset & Fees
+       should allow staking and tracking principal:
+     Error: VM Exception while processing transaction: reverted with custom error 'ERC20InsufficientAllowance("0xaA668d30672538Ce82A0Aaa795F491980Ba6575C", 0, 1000000000000000000000)'
+    at ERC20Mock._update (@openzeppelin/contracts/token/ERC20/ERC20.sol:183)
+    at InstantUnderwriterPool.deposit (contracts/InstantUnderwriterPool.sol:76)
+    at InstantUnderwriterPool.depositStake (contracts/InstantUnderwriterPool.sol:91)
+    at EdrProviderWrapper.request (node_modules/hardhat/src/internal/hardhat-network/provider/provider.ts:455:41)
+    at async HardhatEthersSigner.sendTransaction (node_modules/@nomicfoundation/hardhat-ethers/src/signers.ts:185:18)
+    at async send (node_modules/ethers/src.ts/contract/contract.ts:313:20)
+    at async Proxy.depositStake (node_modules/ethers/src.ts/contract/contract.ts:352:16)
+    at async Context.<anonymous> (test/FeeDistribution-test.ts:74:9)
+  
+
+  2) InstantUnderwriterPool - Multi-Asset & Fees
+       should distribute premiums and allow fee withdrawal:
+     Error: VM Exception while processing transaction: reverted with custom error 'ERC20InsufficientAllowance("0x4EA6A5664e9056a3499bbcE3367c5B6086EAC6F8", 0, 1000000000000000000000)'
+    at ERC20Mock._update (@openzeppelin/contracts/token/ERC20/ERC20.sol:183)
+    at InstantUnderwriterPool.deposit (contracts/InstantUnderwriterPool.sol:76)
+    at InstantUnderwriterPool.depositStake (contracts/InstantUnderwriterPool.sol:91)
+    at EdrProviderWrapper.request (node_modules/hardhat/src/internal/hardhat-network/provider/provider.ts:455:41)
+    at async HardhatEthersSigner.sendTransaction (node_modules/@nomicfoundation/hardhat-ethers/src/signers.ts:185:18)
+    at async send (node_modules/ethers/src.ts/contract/contract.ts:313:20)
+    at async Proxy.depositStake (node_modules/ethers/src.ts/contract/contract.ts:352:16)
+    at async Context.<anonymous> (test/FeeDistribution-test.ts:80:9)
+  
+
+  3) InstantUnderwriterPool - Multi-Asset & Fees
+       should handle multi-asset recovery and pro-rata withdrawal:
+     Error: VM Exception while processing transaction: reverted with custom error 'ERC20InsufficientAllowance("0xB8Ca94446a00A9F6e769aF2a41F4b3BD5961E20A", 0, 1000000000000000000000)'
+    at ERC20Mock._update (@openzeppelin/contracts/token/ERC20/ERC20.sol:183)
+    at InstantUnderwriterPool.deposit (contracts/InstantUnderwriterPool.sol:76)
+    at InstantUnderwriterPool.depositStake (contracts/InstantUnderwriterPool.sol:91)
+    at EdrProviderWrapper.request (node_modules/hardhat/src/internal/hardhat-network/provider/provider.ts:455:41)
+    at async HardhatEthersSigner.sendTransaction (node_modules/@nomicfoundation/hardhat-ethers/src/signers.ts:185:18)
+    at async send (node_modules/ethers/src.ts/contract/contract.ts:313:20)
+    at async Proxy.depositStake (node_modules/ethers/src.ts/contract/contract.ts:352:16)
+    at async Context.<anonymous> (test/FeeDistribution-test.ts:96:9)
+  
+
+  4) InstantUnderwriterPool - Multi-Asset & Fees
+       should use pool's predefined strategy in GhostBuffer:
+     Error: Transaction reverted without a reason string
+    at InstantUnderwriterPool.requestLiquidity (contracts/InstantUnderwriterPool.sol:204)
+    at InstantUnderwriterPool.requestLiquidity (contracts/InstantUnderwriterPool.sol:210)
+    at EdrProviderWrapper.request (node_modules/hardhat/src/internal/hardhat-network/provider/provider.ts:455:41)
+    at async HardhatEthersSigner.sendTransaction (node_modules/@nomicfoundation/hardhat-ethers/src/signers.ts:185:18)
+    at async send (node_modules/ethers/src.ts/contract/contract.ts:313:20)
+    at async Proxy.requestLiquidity (node_modules/ethers/src.ts/contract/contract.ts:352:16)
+    at async Context.<anonymous> (test/FeeDistribution-test.ts:157:9)
+  
+
+
+

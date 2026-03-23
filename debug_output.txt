@@ -1,0 +1,70 @@
+WARNING: You are currently using Node.js v23.6.1, which is not supported by Hardhat. This can lead to unexpected behavior. See https://v2.hardhat.org/nodejs-versions
+
+
+[dotenv@17.2.3] injecting env (3) from .env -- tip: ⚙️  specify custom .env file path with { path: '/custom/path/.env' }
+[dotenv@17.2.3] injecting env (0) from .env -- tip: 🗂️ backup and recover secrets: https://dotenvx.com/ops
+Warning: Unused local variable.
+   --> contracts/InstantUnderwriterPool.sol:239:14:
+    |
+239 |             (bool success, ) = buffer.call(abi.encodeWithSignature("protect()"));
+    |              ^^^^^^^^^^^^
+
+
+Compiled 1 Solidity file successfully (evm target: paris).
+
+
+  InstantUnderwriterPool - Multi-Asset & Fees
+totalAssets: base 0
+    ✔ should allow staking and tracking principal
+totalAssets: base 0
+totalAssets: base 1100000000000000000000
+totalAssets: base 1100000000000000000000
+    ✔ should distribute premiums and allow fee withdrawal
+totalAssets: base 0
+    1) should handle multi-asset recovery and pro-rata withdrawal
+Pool: requestLiquidity for 0x6718b9232b15d61c602a7c60acff41606c129abb
+Pool: collateral 100000000000000000000
+Pool: duration 86400
+Pool: msg.value 100000000000000000
+getPrice: amount 100000000000000000000
+getPrice: protocolTreasury defined 0x3ce3575fce890c96b75b3cfda0798bdd12b9a5ad
+getPrice: governance 0x0000000000000000000000000000000000000000
+getPrice: protocolFee 10000000000000000
+totalAssets: base 0
+getPrice: tAssets 0
+getPrice: utilization 0
+getPrice: underwriterPremium 41095890410958904
+Pool: getPrice fee 10000000000000000
+Pool: getPrice premium 41095890410958904
+Pool: pushing to treasury 0x3ce3575fce890c96b75b3cfda0798bdd12b9a5ad
+    2) should use pool's predefined strategy in GhostBuffer
+
+
+  2 passing (1s)
+  2 failing
+
+  1) InstantUnderwriterPool - Multi-Asset & Fees
+       should handle multi-asset recovery and pro-rata withdrawal:
+     Error: VM Exception while processing transaction: reverted with custom error 'ERC20InsufficientAllowance("0x621420020d4C2345b72a47A5324c74462A440263", 0, 1000000000000000000)'
+    at ERC20Mock._update (@openzeppelin/contracts/token/ERC20/ERC20.sol:183)
+    at InstantUnderwriterPool.distributeRecovery (contracts/InstantUnderwriterPool.sol:356)
+    at EdrProviderWrapper.request (node_modules/hardhat/src/internal/hardhat-network/provider/provider.ts:455:41)
+    at async HardhatEthersSigner.sendTransaction (node_modules/@nomicfoundation/hardhat-ethers/src/signers.ts:185:18)
+    at async send (node_modules/ethers/src.ts/contract/contract.ts:313:20)
+    at async Proxy.distributeRecovery (node_modules/ethers/src.ts/contract/contract.ts:352:16)
+    at async Context.<anonymous> (test/FeeDistribution-test.ts:115:9)
+  
+
+  2) InstantUnderwriterPool - Multi-Asset & Fees
+       should use pool's predefined strategy in GhostBuffer:
+     Error: VM Exception while processing transaction: reverted with reason string 'Insufficient pool liquidity'
+    at InstantUnderwriterPool.requestLiquidity (contracts/InstantUnderwriterPool.sol:209)
+    at EdrProviderWrapper.request (node_modules/hardhat/src/internal/hardhat-network/provider/provider.ts:455:41)
+    at async HardhatEthersSigner.sendTransaction (node_modules/@nomicfoundation/hardhat-ethers/src/signers.ts:185:18)
+    at async send (node_modules/ethers/src.ts/contract/contract.ts:313:20)
+    at async Proxy.requestLiquidity (node_modules/ethers/src.ts/contract/contract.ts:352:16)
+    at async Context.<anonymous> (test/FeeDistribution-test.ts:157:9)
+  
+
+
+

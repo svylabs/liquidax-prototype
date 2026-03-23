@@ -65,7 +65,7 @@ Maker setup complete.
 
 ```bash
 # Deploy WETH Pool
-npx hardhat pool deploy --name WethPool_S3 --asset WETH --actor Alice_S3 --scenario scenarios/scenario-3-reverify.json --network localnet
+npx hardhat pool deploy --name WethPool_S3 --asset WETH --strategy SimpleDiscountRecoveryStrategy --actor Alice_S3 --scenario scenarios/scenario-3-reverify.json --network localnet
 ```
 **Output:**
 ```text
@@ -165,13 +165,35 @@ npx hardhat oracle forward --seconds 86401 --network localnet
 
 ```bash
 # Recover Capital
-npx hardhat gbufr emergency-exit --loan loan_S3 --strategy SimpleDiscountRecoveryStrategy --scenario scenarios/scenario-3-reverify.json --network localnet
+npx hardhat gbufr emergency-exit --loan loan_S3 --scenario scenarios/scenario-3-reverify.json --network localnet
 ```
 **Output:**
 ```text
-[INFO] Triggering emergency exit for loan loan_S3 using strategy SimpleDiscountRecoveryStrategy...
+[INFO] Triggering emergency exit for loan loan_S3...
 [SUCCESS] Emergency Recovery Completed!
 [INFO] Amount Recovered: 0.0 WETH, 0.0 DAI
 [SUCCESS] Emergency exit triggered for loan loan_S3
 ```
+
+## 5. Underwriter Liquidity Recovery
+After the emergency recovery, the pool has reclaimed the assets. Underwriters can now withdraw their accrued fees and original stake (including any recovered collateral).
+
+```bash
+# Alice withdraws fees (accrued premium from her own protection purchase - self-underwritten)
+npx hardhat pool withdraw-fees --name WethPool_S3 --actor Alice_S3 --scenario scenarios/scenario-3-reverify.json --network localnet
+```
+**Output:**
+```text
+[INFO] Alice_S3 withdrawing 0.000410958904109589 WETH fees from pool 'WethPool_S3'...
+[SUCCESS] Successfully withdrawn fees for Alice_S3 from pool 'WethPool_S3'
+```
+
+```bash
+# Alice withdraws her original stake
+npx hardhat pool withdraw-stake --name WethPool_S3 --actor Alice_S3 --amount 5.0 --scenario scenarios/scenario-3-reverify.json --network localnet
+```
+**Output:**
+```text
+[INFO] Alice_S3 withdrawing 5.0 WETH stake from pool 'WethPool_S3'...
+[SUCCESS] Successfully withdrawn 5.0 WETH stake for Alice_S3 from pool 'WethPool_S3'
 ```

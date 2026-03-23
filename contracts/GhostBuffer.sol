@@ -3,6 +3,7 @@ pragma solidity ^0.8.20;
 
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import "./interfaces/IUnderwriterPool.sol";
 import "hardhat/console.sol";
 
 interface IProtocolTreasuryForBuffer {
@@ -57,6 +58,7 @@ contract GhostBuffer is ReentrancyGuard {
 
     event Deposited(address indexed underwriter, uint256 amount);
     event Activated(uint256 totalBuffer);
+    event EmergencyExitTriggered(address indexed initiator, address indexed strategy);
     event Withdrawn(address indexed underwriter, uint256 amount);
     event PremiumIncreased(uint256 addition);
     event PremiumClaimed(address indexed underwriter, uint256 amount);
@@ -69,6 +71,7 @@ contract GhostBuffer is ReentrancyGuard {
 
     constructor(
         address _borrower,
+        address _underwriterPool,
         uint256 _fillDuration,
         uint256 _protectionDuration,
         uint256 _minimumBuffer,
@@ -79,11 +82,11 @@ contract GhostBuffer is ReentrancyGuard {
         address _protocolTreasury
     ) payable {
         require(_borrower != address(0), "Invalid borrower");
+        require(_underwriterPool != address(0), "Invalid pool");
         require(_protocolTreasury != address(0), "Invalid treasury");
-        require(_fillDuration > 0, "Duration must be > 0");
-        require(_minimumBuffer > 0, "Min buffer must be > 0");
-
+        
         borrower = _borrower;
+        underwriterPool = _underwriterPool;
         fillDuration = _fillDuration;
         protectionDuration = _protectionDuration;
         minimumBuffer = _minimumBuffer;
@@ -251,18 +254,18 @@ contract GhostBuffer is ReentrancyGuard {
     }
 
     /**
-     * @dev Allows underwriters to recover funds via a strategy if the vault is stressed at expiry.
+     * @dev Allows underwriters to recover funds via a strategy defined by the underwriter pool.
      */
-    function emergencyExit(address recoveryStrategy, bytes calldata data) external nonReentrant {
-        emit DebugLog("GhostBuffer: emergencyExit entered", 0);
+    function emergencyExit(bytes calldata data) external nonReentrant {
         require(isExpired(), "Protection not yet expired");
-        emit DebugLog("GhostBuffer: passed isExpired", 0);
-        require(recoveryStrategy != address(0), "Invalid strategy");
+        
+        address recoveryStrategy = IUnderwriterPool(underwriterPool).recourseStrategy();
+        require(recoveryStrategy != address(0), "No recourse strategy defined by pool");
+        
+        emit EmergencyExitTriggered(msg.sender, recoveryStrategy);
         
         activeStrategy = recoveryStrategy;
-        emit DebugLogAddr("GhostBuffer: calling _handleEmergencyExit", recoveryStrategy);
         _handleEmergencyExit(recoveryStrategy, data);
-        emit DebugLog("GhostBuffer: _handleEmergencyExit returned", 0);
         activeStrategy = address(0);
     }
 

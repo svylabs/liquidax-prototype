@@ -16,7 +16,7 @@ SCENARIO=$SCENARIO ACTOR=Bob_S1 AMOUNT=100 npx hardhat run scripts/fund-actor.ts
 SCENARIO=$SCENARIO npx hardhat run scripts/setup-maker.ts --network $NETWORK
 
 # Deploy Pool
-npx hardhat pool deploy --name WethPool_S1 --asset WETH --actor Alice_S1 --scenario $SCENARIO --network $NETWORK
+npx hardhat pool deploy --name WethPool_S1 --asset WETH --strategy SimpleDiscountRecoveryStrategy --actor Alice_S1 --scenario $SCENARIO --network $NETWORK
 
 # Generate random suffix
 SUFFIX=$RANDOM
@@ -49,7 +49,9 @@ npx hardhat gbufr execute --loan $LOAN_NAME --scenario $SCENARIO --network $NETW
 npx hardhat oracle forward --seconds 86401 --network $NETWORK
 
 echo "--- 4. Emergency Exit ---"
-npx hardhat gbufr emergency-exit --loan $LOAN_NAME --strategy SimpleDiscountRecoveryStrategy --scenario $SCENARIO --network $NETWORK
+npx hardhat gbufr emergency-exit --loan $LOAN_NAME --scenario $SCENARIO --network $NETWORK
+npx hardhat pool withdraw-fees --name WethPool_S1 --actor Bob_S1 --scenario $SCENARIO --network $NETWORK
+npx hardhat pool withdraw-stake --name WethPool_S1 --actor Bob_S1 --amount 15 --scenario $SCENARIO --network $NETWORK
 
 echo "--- 5. Introspection ---"
 npx hardhat gbufr introspect --loan $LOAN_NAME --scenario $SCENARIO --network $NETWORK

@@ -31,7 +31,11 @@ contract InstantUnderwriterPool is ReentrancyGuard, IUnderwriterPool {
     
     uint256 public totalShares;
     mapping(address => uint256) public shares;
+    mapping(address => uint256) public principal;
     uint256 public deployedFunds;
+    address public override recourseStrategy;
+    address[] public collateralAssets;
+    mapping(address => bool) public isCollateralAsset;
     mapping(address => uint256) public bufferBalances;
     address public protocolTreasury; // Now acts as Treasury + Governance link
 
@@ -49,6 +53,8 @@ contract InstantUnderwriterPool is ReentrancyGuard, IUnderwriterPool {
     event InstantLiquidity(address indexed borrower, address indexed buffer, uint256 amount, uint256 duration, uint256 price);
     event PricingParamsUpdated(uint256 poolAPR);
     event PremiumDistributed(uint256 amount);
+    event FeesWithdrawn(address indexed user, uint256 amount, uint256 sharesBurned);
+    event StakeWithdrawn(address indexed user, uint256 amount, uint256 sharesBurned);
 
     event DebugLog(string message, uint256 value);
     event DebugLogAddr(string message, address value);
@@ -63,49 +69,132 @@ contract InstantUnderwriterPool is ReentrancyGuard, IUnderwriterPool {
     }
 
     // --- Staking/Unstaking ---
-    function deposit(uint256 amount) external nonReentrant {
+    function _deposit(address user, uint256 amount) internal {
         require(amount > 0, "Cannot deposit 0");
         uint256 currentAssets = totalAssets();
-        
-        asset.transferFrom(msg.sender, address(this), amount);
-        
+        asset.transferFrom(user, address(this), amount);
         uint256 sharesToMint;
         if (totalShares == 0) {
             sharesToMint = amount;
         } else {
             sharesToMint = (amount * totalShares) / currentAssets;
         }
-        shares[msg.sender] += sharesToMint;
+        shares[user] += sharesToMint;
         totalShares += sharesToMint;
-        emit Staked(msg.sender, amount, sharesToMint);
+        principal[user] += amount;
+        emit Staked(user, amount, sharesToMint);
+    }
+
+    function deposit(uint256 amount) external nonReentrant {
+        _deposit(msg.sender, amount);
+    }
+
+    function depositStake(uint256 amount) external override {
+        _deposit(msg.sender, amount);
     }
 
     function withdraw(uint256 _shares) external nonReentrant {
         require(_shares > 0 && shares[msg.sender] >= _shares, "Invalid shares");
-        uint256 amountToReturn = (_shares * totalAssets()) / totalShares;
-        require(asset.balanceOf(address(this)) >= amountToReturn, "Insufficient liquidity");
+        
+        uint256 currentTAssets = totalAssets();
+        uint256 amountToReturn = (_shares * currentTAssets) / totalShares;
+        
+        // Ensure we have enough LIQUID base asset if they expect the whole amount in base?
+        // Wait, the user said "multi-asset" so we give them pro-rata of everything.
+        
+        uint256 userSharesBefore = shares[msg.sender];
         shares[msg.sender] -= _shares;
         totalShares -= _shares;
-        
-        asset.transfer(msg.sender, amountToReturn);
-        
+
+        _multiAssetTransfer(msg.sender, _shares, totalShares + _shares);
+
+        principal[msg.sender] = (principal[msg.sender] * shares[msg.sender]) / userSharesBefore;
+
         emit Unstaked(msg.sender, amountToReturn, _shares);
     }
 
-    function totalAssets() public view returns (uint256) {
-        return asset.balanceOf(address(this)) + deployedFunds;
+    function withdrawFees() external override nonReentrant {
+        uint256 currentAssets = totalAssets();
+        uint256 userShares = shares[msg.sender];
+        require(totalShares > 0, "No shares in pool");
+        uint256 currentValue = (userShares * currentAssets) / totalShares;
+        uint256 userPrincipal = principal[msg.sender];
+        
+        require(currentValue > userPrincipal, "No fees accrued");
+        uint256 feesValue = currentValue - userPrincipal;
+        
+        uint256 sharesToBurn = (feesValue * totalShares) / currentAssets;
+        if (sharesToBurn > userShares) sharesToBurn = userShares;
+
+        _multiAssetTransfer(msg.sender, sharesToBurn, totalShares);
+        
+        shares[msg.sender] -= sharesToBurn;
+        totalShares -= sharesToBurn;
+        
+        emit FeesWithdrawn(msg.sender, feesValue, sharesToBurn);
     }
 
-    // --- Pricing Parameter Management ---
+    function withdrawStake(uint256 _amount) external override nonReentrant {
+        uint256 currentAssets = totalAssets();
+        uint256 userShares = shares[msg.sender];
+        require(totalShares > 0, "No shares in pool");
+        uint256 currentValue = (userShares * currentAssets) / totalShares;
+        uint256 userPrincipal = principal[msg.sender];
+        
+        uint256 maxStakeWithdraw = currentValue < userPrincipal ? currentValue : userPrincipal;
+        uint256 toWithdraw = _amount > maxStakeWithdraw ? maxStakeWithdraw : _amount;
+        require(toWithdraw > 0, "Nothing to withdraw");
+
+        uint256 sharesToBurn = (toWithdraw * totalShares) / currentAssets;
+        if (sharesToBurn > userShares) sharesToBurn = userShares;
+
+        _multiAssetTransfer(msg.sender, sharesToBurn, totalShares);
+        
+        if (currentValue >= userPrincipal) {
+            principal[msg.sender] -= toWithdraw;
+        } else {
+            principal[msg.sender] -= (toWithdraw * userPrincipal) / currentValue;
+        }
+
+        shares[msg.sender] -= sharesToBurn;
+        totalShares -= sharesToBurn;
+        
+        emit StakeWithdrawn(msg.sender, toWithdraw, sharesToBurn);
+    }
+
+    function getAccruedFees(address user) external view override returns (uint256) {
+        if (totalShares == 0) return 0;
+        uint256 currentValue = (shares[user] * totalAssets()) / totalShares;
+        uint256 userPrincipal = principal[user];
+        return currentValue > userPrincipal ? currentValue - userPrincipal : 0;
+    }
+
+    function totalAssets() public view returns (uint256) {
+        uint256 totalValue = asset.balanceOf(address(this)) + deployedFunds;
+        
+        // Add value of all collateral assets using Maker price
+        if (collateralAssets.length > 0) {
+            (, , uint256 spot, , ) = vat.ilks(ILK);
+            for (uint256 i = 0; i < collateralAssets.length; i++) {
+                uint256 bal = IERC20(collateralAssets[i]).balanceOf(address(this));
+                totalValue += (bal * spot) / 1e27;
+            }
+        }
+        
+        return totalValue;
+    }
+
     function setPricingParams(
         uint256 _poolAPR,
         uint256 _optimalUtilization,
         uint256 _surgeAPR,
-        address _protocolTreasury
+        address _protocolTreasury,
+        address _recourseStrategy
     ) external {
         require(msg.sender == manager, "Only manager");
         pricingParams = PricingParams(_poolAPR, _optimalUtilization, _surgeAPR);
         protocolTreasury = _protocolTreasury;
+        recourseStrategy = _recourseStrategy;
         emit PricingParamsUpdated(_poolAPR);
     }
 
@@ -115,18 +204,10 @@ contract InstantUnderwriterPool is ReentrancyGuard, IUnderwriterPool {
      * Now collects both underwriter premium (Asset) and protocol fee (ETH) in one call.
      */
     function requestLiquidity(uint256 collateral, uint256 duration, uint256 drops, address buffer) external payable {
-        console.log("Pool: requestLiquidity for", buffer);
-        console.log("Pool: collateral", collateral);
-        console.log("Pool: duration", duration);
-        console.log("Pool: msg.value", msg.value);
-
         (uint256 fee, uint256 premium) = getPrice(collateral, duration);
-        console.log("Pool: getPrice fee", fee);
-        console.log("Pool: getPrice premium", premium);
         
         // 1. Push Protocol Fee (ETH) to Treasury
         if (protocolTreasury != address(0) && fee > 0) {
-            console.log("Pool: pushing to treasury", protocolTreasury);
             IProtocolTreasury(protocolTreasury).collectFee{value: fee}(buffer, duration, drops);
         }
 
@@ -150,6 +231,27 @@ contract InstantUnderwriterPool is ReentrancyGuard, IUnderwriterPool {
         
         distributePremium(premium);
         emit InstantLiquidity(msg.sender, buffer, collateral, duration, premium);
+    }
+
+    function _multiAssetTransfer(address to, uint256 _shares, uint256 _totalShares) internal {
+        if (_shares == 0 || _totalShares == 0) return;
+        
+        // 1. Primary Asset
+        uint256 liquidBase = asset.balanceOf(address(this));
+        uint256 baseAmount = (liquidBase * _shares) / _totalShares;
+        if (baseAmount > 0) {
+            asset.transfer(to, baseAmount);
+        }
+
+        // 2. All Collateral Assets
+        for (uint256 i = 0; i < collateralAssets.length; i++) {
+            address col = collateralAssets[i];
+            uint256 liquidCol = IERC20(col).balanceOf(address(this));
+            uint256 colAmount = (liquidCol * _shares) / _totalShares;
+            if (colAmount > 0) {
+                IERC20(col).transfer(to, colAmount);
+            }
+        }
     }
 
     function calculateSurvivalBuffer(
@@ -184,10 +286,14 @@ contract InstantUnderwriterPool is ReentrancyGuard, IUnderwriterPool {
         // 1. Calculate Protocol Fee (ETH) via Treasury/Governance link
         if (protocolTreasury != address(0)) {
             try IProtocolTreasury(protocolTreasury).governance() returns (address gov) {
-                try IProtocolGovernance(gov).calculateFee(duration) returns (uint256 f) {
-                    protocolFee = f;
-                } catch {
-                    protocolFee = 0.01 ether; // Fallback
+                if (gov == address(0)) {
+                   protocolFee = 0.01 ether;
+                } else {
+                    try IProtocolGovernance(gov).calculateFee(duration) returns (uint256 f) {
+                        protocolFee = f;
+                    } catch {
+                        protocolFee = 0.01 ether; // Fallback
+                    }
                 }
             } catch {
                 protocolFee = 0.01 ether; // Fallback
@@ -196,7 +302,8 @@ contract InstantUnderwriterPool is ReentrancyGuard, IUnderwriterPool {
 
         // 2. Calculate Underwriter Premium (Asset)
         PricingParams memory p = pricingParams;
-        uint256 utilization = (totalAssets() == 0) ? 0 : (deployedFunds * 10000) / totalAssets();
+        uint256 tAssets = totalAssets();
+        uint256 utilization = (tAssets == 0) ? 0 : (deployedFunds * 10000) / tAssets;
         uint256 effectiveAPR = p.poolAPR;
         
         if (utilization > p.optimalUtilization) {
@@ -215,92 +322,45 @@ contract InstantUnderwriterPool is ReentrancyGuard, IUnderwriterPool {
      */
     function distributeRecovery(
         address buffer,
-        address bot, 
-        uint256 amount, 
-        uint256 collateralAmount, 
+        address bot,
+        uint256 amount,
+        uint256 collateralAmount,
         address collateralAsset,
         uint256 collateralPrice
     ) external override {
-        emit DebugLog("Pool: distributeRecovery entered", 0);
-        emit DebugLog("Pool: amount (debt)", amount);
-        emit DebugLog("Pool: collateralAmount", collateralAmount);
-        emit DebugLogAddr("Pool: collateralAsset", collateralAsset);
-
-        // 1. Calculate Total Value
-        uint256 colValue = (collateralAmount * collateralPrice) / 1e27;
-        uint256 totalValue = amount + colValue;
-        emit DebugLog("Pool: totalValue", totalValue);
-
-        // 2. Bot gets 0.5% (5/1000)
-        uint256 botRewardValue = (totalValue * 5) / 1000;
-        emit DebugLog("Pool: botRewardValue", botRewardValue);
-        
-        uint256 botDebtReward = 0;
-        uint256 botColReward = 0;
+        uint256 botRewardValue = ((amount + (collateralAmount * collateralPrice / 1e27)) * 5) / 1000;
+        uint256 botColReward = (botRewardValue * 1e27) / collateralPrice;
+        if (botColReward > collateralAmount) botColReward = collateralAmount;
 
         if (collateralAmount > 0) {
-            botColReward = (botRewardValue * 1e27) / collateralPrice;
-            if (botColReward > collateralAmount) botColReward = collateralAmount;
-            emit DebugLog("Pool: botColReward", botColReward);
-            
             if (collateralAsset != address(0)) {
-                emit DebugLogAddr("Pool: calling transferFrom collateralAsset", collateralAsset);
                 IERC20(collateralAsset).transferFrom(buffer, address(this), collateralAmount);
-                if (botColReward > 0) {
-                    emit DebugLog("Pool: transferring botColReward", botColReward);
-                    IERC20(collateralAsset).transfer(bot, botColReward);
-                }
-            } else {
-                emit DebugLog("Pool: collateralAsset IS native ETH/0x0 - skipping pull for now", 0);
-                // TODO: Handle native ETH pull if needed?
+                if (botColReward > 0) IERC20(collateralAsset).transfer(bot, botColReward);
             }
         }
+        if (amount > 0) asset.transferFrom(buffer, address(this), amount);
 
-        if (amount > 0) {
-            emit DebugLog("Pool: calling transferFrom asset (debt)", amount);
-            asset.transferFrom(buffer, address(this), amount);
-        }
-
-        uint256 botRewardValueInCol = (botColReward * collateralPrice) / 1e27;
-        if (botRewardValueInCol < botRewardValue) {
-            botDebtReward = botRewardValue - botRewardValueInCol;
+        uint256 botDebtReward = 0;
+        if ((botColReward * collateralPrice / 1e27) < botRewardValue) {
+            botDebtReward = botRewardValue - (botColReward * collateralPrice / 1e27);
             if (botDebtReward > amount) botDebtReward = amount;
-            if (botDebtReward > 0) {
-                emit DebugLog("Pool: transferring botDebtReward", botDebtReward);
-                asset.transfer(bot, botDebtReward);
-            }
+            if (botDebtReward > 0) asset.transfer(bot, botDebtReward);
         }
 
-        // 3. Accounting
-        // If collateral is the base asset (CollateralInjection), we use it for accounting
-        uint256 netAssetRecovered = 0;
-        if (collateralAsset == address(asset)) {
-            netAssetRecovered = collateralAmount > botColReward ? collateralAmount - botColReward : 0;
-        } else {
-            netAssetRecovered = amount > botDebtReward ? amount - botDebtReward : 0;
-        }
+        uint256 toReclaim = (collateralAsset == address(asset)) 
+            ? (collateralAmount > botColReward ? collateralAmount - botColReward : 0)
+            : (amount > botDebtReward ? amount - botDebtReward : 0);
         
-        emit DebugLog("Pool: netAssetRecovered", netAssetRecovered);
-        
-        uint256 toReclaim = netAssetRecovered;
-        if (toReclaim > bufferBalances[buffer]) {
-            toReclaim = bufferBalances[buffer];
-        }
-
-        if (toReclaim > deployedFunds) {
-            emit DebugLog("Pool: WARNING toReclaim > deployedFunds", toReclaim);
-            toReclaim = deployedFunds;
-        }
+        if (toReclaim > bufferBalances[buffer]) toReclaim = bufferBalances[buffer];
+        if (toReclaim > deployedFunds) toReclaim = deployedFunds;
 
         deployedFunds -= toReclaim;
         bufferBalances[buffer] -= toReclaim;
 
-        // Calculate netProfit:
-        // For CollateralInjection: (collateralValue - botRewardValue) - (toReclaim * price)
-        // For RepayDebt: (amountRecovered + colValue - botRewardValue) - toReclaim
-        uint256 recoveredValue = amount + colValue;
-        uint256 totalCost = (collateralAsset == address(asset)) ? (toReclaim * collateralPrice / 1e27) : toReclaim;
-        uint256 netProfit = recoveredValue > (botRewardValue + totalCost) ? recoveredValue - (botRewardValue + totalCost) : 0;
+        if (collateralAmount > 0 && collateralAsset != address(0) && !isCollateralAsset[collateralAsset]) {
+            isCollateralAsset[collateralAsset] = true;
+            collateralAssets.push(collateralAsset);
+        }
 
         emit RecoveryDistributed(
             buffer,
@@ -308,10 +368,8 @@ contract InstantUnderwriterPool is ReentrancyGuard, IUnderwriterPool {
             amount,
             collateralAmount,
             botRewardValue,
-            netProfit
+            0 
         );
-
-        emit DebugLog("Pool: distributeRecovery done", 0);
     }
  
     receive() external payable {}

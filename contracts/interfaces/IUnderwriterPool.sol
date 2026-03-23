@@ -30,4 +30,10 @@ interface IUnderwriterPool {
         address collateralAsset,
         uint256 collateralPrice
     ) external;
+
+    function depositStake(uint256 amount) external;
+    function withdrawFees() external;
+    function withdrawStake(uint256 amount) external;
+    function getAccruedFees(address user) external view returns (uint256);
+    function recourseStrategy() external view returns (address);
 }

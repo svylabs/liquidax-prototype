@@ -65,7 +65,7 @@ Maker setup complete.
 
 ```bash
 # Deploy DAI Pool
-npx hardhat pool deploy --name DaiPool_S4 --asset DAI --actor Alice_S4 --scenario scenarios/scenario-4-reverify.json --network localnet
+npx hardhat pool deploy --name DaiPool_S4 --asset DAI --strategy SimpleDiscountRecoveryStrategy --actor Alice_S4 --scenario scenarios/scenario-4-reverify.json --network localnet
 ```
 **Output:**
 ```text
@@ -173,7 +173,7 @@ npx hardhat oracle forward --seconds 86401 --network localnet
 
 ```bash
 # Recover Capital
-npx hardhat gbufr emergency-exit --loan loan_S4 --strategy SimpleDiscountRecoveryStrategy --scenario scenarios/scenario-4-reverify.json --network localnet
+npx hardhat gbufr emergency-exit --loan loan_S4 --scenario scenarios/scenario-4-reverify.json --network localnet
 ```
 **Output:**
 ```text
@@ -191,7 +191,7 @@ If the price is too low ($1050), there is no surplus to recover safely. To verif
 npx hardhat oracle update --price 1300 --scenario scenarios/scenario-4-reverify.json --network localnet
 
 # Re-run recovery
-npx hardhat gbufr emergency-exit --loan loan_S4 --strategy SimpleDiscountRecoveryStrategy --scenario scenarios/scenario-4-reverify.json --network localnet
+npx hardhat gbufr emergency-exit --loan loan_S4 --scenario scenarios/scenario-4-reverify.json --network localnet
 ```
 
 **Output:**
@@ -201,4 +201,26 @@ npx hardhat gbufr emergency-exit --loan loan_S4 --strategy SimpleDiscountRecover
 [INFO] Amount Recovered: 1.216346153846153847 WETH, 0.0 DAI
 [SUCCESS] Emergency exit triggered for loan loan_S4
 ```
+
+## 6. Underwriter Liquidity Recovery
+After the emergency recovery, the pool has reclaimed the assets. Underwriters can now withdraw their accrued fees and original stake (including any recovered collateral).
+
+```bash
+# Bob withdraws fees (accrued premium from Alice's protection purchase)
+npx hardhat pool withdraw-fees --name DaiPool_S4 --actor Bob_S4 --scenario scenarios/scenario-4-reverify.json --network localnet
+```
+**Output:**
+```text
+[INFO] Bob_S4 withdrawing 1.027397260273972602 DAI fees from pool 'DaiPool_S4'...
+[SUCCESS] Successfully withdrawn fees for Bob_S4 from pool 'DaiPool_S4'
+```
+
+```bash
+# Bob withdraws his original stake
+npx hardhat pool withdraw-stake --name DaiPool_S4 --actor Bob_S4 --amount 20000 --scenario scenarios/scenario-4-reverify.json --network localnet
+```
+**Output:**
+```text
+[INFO] Bob_S4 withdrawing 20000 DAI stake from pool 'DaiPool_S4'...
+[SUCCESS] Successfully withdrawn 20000 DAI stake for Bob_S4 from pool 'DaiPool_S4'
 ```

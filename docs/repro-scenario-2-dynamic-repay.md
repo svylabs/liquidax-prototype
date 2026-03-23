@@ -65,7 +65,7 @@ Maker setup complete.
 
 ```bash
 # Deploy DAI Pool
-npx hardhat pool deploy --name DaiPool_S2 --asset DAI --actor Alice_S2 --scenario scenarios/scenario-2-reverify.json --network localnet
+npx hardhat pool deploy --name DaiPool_S2 --asset DAI --strategy SimpleDiscountRecoveryStrategy --actor Alice_S2 --scenario scenarios/scenario-2-reverify.json --network localnet
 ```
 **Output:**
 ```text
@@ -173,13 +173,35 @@ npx hardhat oracle forward --seconds 86401 --network localnet
 
 ```bash
 # Recover Capital
-npx hardhat gbufr emergency-exit --loan loan_S2 --strategy SimpleDiscountRecoveryStrategy --scenario scenarios/scenario-2-reverify.json --network localnet
+npx hardhat gbufr emergency-exit --loan loan_S2 --scenario scenarios/scenario-2-reverify.json --network localnet
 ```
 **Output:**
 ```text
-[INFO] Triggering emergency exit for loan loan_S2 using strategy SimpleDiscountRecoveryStrategy...
+[INFO] Triggering emergency exit for loan loan_S2...
 [SUCCESS] Emergency Recovery Completed!
 [INFO] Amount Recovered: 0.0 WETH, 0.0 DAI
 [SUCCESS] Emergency exit triggered for loan loan_S2
 ```
+
+## 5. Underwriter Liquidity Recovery
+After the emergency recovery, the pool has reclaimed the assets. Underwriters can now withdraw their accrued fees and original stake (including any recovered collateral).
+
+```bash
+# Bob withdraws fees (accrued premium from Alice's protection purchase)
+npx hardhat pool withdraw-fees --name DaiPool_S2 --actor Bob_S2 --scenario scenarios/scenario-2-reverify.json --network localnet
+```
+**Output:**
+```text
+[INFO] Bob_S2 withdrawing 0.821917808219178082 DAI fees from pool 'DaiPool_S2'...
+[SUCCESS] Successfully withdrawn fees for Bob_S2 from pool 'DaiPool_S2'
+```
+
+```bash
+# Bob withdraws his original stake
+npx hardhat pool withdraw-stake --name DaiPool_S2 --actor Bob_S2 --amount 20000 --scenario scenarios/scenario-2-reverify.json --network localnet
+```
+**Output:**
+```text
+[INFO] Bob_S2 withdrawing 20000 DAI stake from pool 'DaiPool_S2'...
+[SUCCESS] Successfully withdrawn 20000 DAI stake for Bob_S2 from pool 'DaiPool_S2'
 ```

@@ -498,16 +498,15 @@ export async function exitProtection(params: { loan: string, scenario: string, a
     return { success: true };
 }
 
-export async function emergencyExit(params: { loan: string, strategy: string, data?: string, scenario: string, actor?: string, v?: boolean, verbose?: boolean }) {
+export async function emergencyExit(params: { loan: string, data?: string, scenario: string, actor?: string, v?: boolean, verbose?: boolean }) {
     const { ethers } = require("hardhat");
-    const { loan: loanName, strategy: strategyName, data = "0x", scenario: scenarioPath, actor: actorName, v, verbose } = params;
+    const { loan: loanName, data = "0x", scenario: scenarioPath, actor: actorName, v, verbose } = params;
 
     const scenario = loadScenario(scenarioPath);
     const loan = scenario.parameters.loans?.[loanName];
     const bufferAddr = loan?.protectionAddr;
     if (!bufferAddr) throw new Error(`No protection linked to loan ${loanName}`);
 
-    const strategyAddr = scenario.system?.strategies?.[strategyName] || strategyName;
 
     let wallet;
     if (actorName) {
@@ -519,8 +518,8 @@ export async function emergencyExit(params: { loan: string, strategy: string, da
 
     const protection = await ethers.getContractAt("MakerProtectionContract", bufferAddr, wallet);
 
-    log.info(`Triggering emergency exit for loan ${loanName} using strategy ${strategyName}...`);
-    const tx = await protection.emergencyExit(strategyAddr, data, { gasLimit: 5_000_000 });
+    log.info(`Triggering emergency exit for loan ${loanName}...`);
+    const tx = await (protection as any).emergencyExit(data, { gasLimit: 5_000_000 });
     let receipt;
     try {
         receipt = await tx.wait();
@@ -641,7 +640,6 @@ export const actions: Record<string, (args: string[]) => Promise<any>> = {
         const params = parseArgs(args);
         return emergencyExit({
             loan: params.loan,
-            strategy: params.strategy,
             data: params.data,
             scenario: params.scenario,
             actor: params.actor

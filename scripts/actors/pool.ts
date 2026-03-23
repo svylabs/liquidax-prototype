@@ -12,6 +12,7 @@ interface PoolArgs {
     loan?: string;
     gbufr?: string;
     treasury?: string;
+    strategy?: string;
 }
 
 export async function deployPool(params: PoolArgs & { asset?: string, treasury?: string }) {
@@ -40,8 +41,9 @@ export async function deployPool(params: PoolArgs & { asset?: string, treasury?:
     const surgeAPR = 30000n;
 
     const protocolTreasury = treasuryAddr || (scenario.system && scenario.system.treasury) || ethers.ZeroAddress;
+    const recourseStrategy = params.strategy ? scenario.parameters.strategies?.[params.strategy] || params.strategy : ethers.ZeroAddress;
 
-    await pool.setPricingParams(poolAPR, optimalUtilization, surgeAPR, protocolTreasury);
+    await pool.setPricingParams(poolAPR, optimalUtilization, surgeAPR, protocolTreasury, recourseStrategy);
 
     log.success(`InstantUnderwriterPool '${poolName}' deployed at: ${poolAddr}`);
 
@@ -141,4 +143,65 @@ export async function buyProtectionFromPool(params: PoolArgs) {
     await tx.wait();
 
     log.success(`Protection purchased from '${poolName}' and GhostBuffer funded!`);
+}
+
+export async function withdrawFeesFromPool(params: PoolArgs) {
+    const { ethers } = require("hardhat");
+    const { actor: actorName, scenario: scenarioPath, name: poolName } = params;
+    if (!poolName) throw new Error("Pool name required");
+
+    const scenario = loadScenario(scenarioPath);
+    const actor = getActor(scenario, actorName);
+    if (!actor) throw new Error(`Actor ${actorName} not found`);
+
+    const poolAddr = scenario.parameters.pools ? scenario.parameters.pools[poolName] : scenario.parameters.poolAddr;
+    if (!poolAddr) throw new Error(`Pool '${poolName}' address not found in scenario`);
+
+    const wallet = await getWallet(actor.privateKey);
+    const pool = await ethers.getContractAt("InstantUnderwriterPool", poolAddr, wallet);
+
+    const assetAddr = await pool.asset();
+    const asset = await ethers.getContractAt(IERC20_ABI, assetAddr, wallet);
+    const symbol = await asset.symbol();
+
+    const fees = await pool.getAccruedFees(actor.address);
+    if (fees === 0n) {
+        log.warn(`No fees accrued for ${actorName} in pool '${poolName}'`);
+        return;
+    }
+
+    log.info(`${actorName} withdrawing ${ethers.formatEther(fees)} ${symbol} fees from pool '${poolName}'...`);
+    const tx = await pool.withdrawFees();
+    await tx.wait();
+
+    log.success(`Successfully withdrawn fees for ${actorName} from pool '${poolName}'`);
+}
+
+export async function withdrawStakeFromPool(params: PoolArgs) {
+    const { ethers } = require("hardhat");
+    const { actor: actorName, scenario: scenarioPath, name: poolName, amount } = params;
+    if (!poolName) throw new Error("Pool name required");
+    if (!amount) throw new Error("Amount required");
+
+    const scenario = loadScenario(scenarioPath);
+    const actor = getActor(scenario, actorName);
+    if (!actor) throw new Error(`Actor ${actorName} not found`);
+
+    const poolAddr = scenario.parameters.pools ? scenario.parameters.pools[poolName] : scenario.parameters.poolAddr;
+    if (!poolAddr) throw new Error(`Pool '${poolName}' address not found in scenario`);
+
+    const wallet = await getWallet(actor.privateKey);
+    const pool = await ethers.getContractAt("InstantUnderwriterPool", poolAddr, wallet);
+
+    const assetAddr = await pool.asset();
+    const asset = await ethers.getContractAt(IERC20_ABI, assetAddr, wallet);
+    const symbol = await asset.symbol();
+
+    const stakeAmount = ethers.parseEther(amount);
+    log.info(`${actorName} withdrawing ${amount} ${symbol} stake from pool '${poolName}'...`);
+    
+    const tx = await pool.withdrawStake(stakeAmount);
+    await tx.wait();
+
+    log.success(`Successfully withdrawn ${amount} ${symbol} stake for ${actorName} from pool '${poolName}'`);
 }
