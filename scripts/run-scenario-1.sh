@@ -17,17 +17,19 @@ SCENARIO=$SCEN ACTOR=Alice_S1 AMOUNT=100 npx hardhat run scripts/fund-actor.ts -
 SCENARIO=$SCEN ACTOR=Bob_S1 AMOUNT=100 npx hardhat run scripts/fund-actor.ts --network localnet
 npx hardhat gbufr init --scenario $SCEN --network localnet
 SCENARIO=$SCEN npx hardhat run scripts/setup-maker.ts --network localnet
+npx hardhat gbufr deploy-strategy --name SimpleDiscountRecoveryStrategy --scenario $SCEN --network localnet
 npx hardhat pool deploy --name WethPool_S1 --asset WETH --strategy SimpleDiscountRecoveryStrategy --actor Alice_S1 --scenario $SCEN --network localnet
 
 echo "## 3. Vault Operations & Protection Setup"
 npx hardhat loan open --name loan_S1 --actor Alice_S1 --eth 10 --dai 10000 --scenario $SCEN --network localnet
-
-npx hardhat gbufr deploy-strategy --name SimpleDiscountRecoveryStrategy --scenario $SCEN --network localnet
-npx hardhat gbufr setup --name gbufr_S1 --loan loan_S1 --mechanism CollateralInjection --strategy DynamicBand --duration 1 --scenario $SCEN --network localnet
+npx hardhat gbufr setup --name gbufr_S1 --loan loan_S1 --pool WethPool_S1 --mechanism CollateralInjection --strategy DynamicBand --duration 1 --scenario $SCEN --network localnet
 npx hardhat gbufr link --loan loan_S1 --gbufr gbufr_S1 --scenario $SCEN --v --network localnet
 
 SCENARIO=$SCEN ACTOR=Alice_S1 AMOUNT=10 npx hardhat run scripts/wrap-eth.ts --network localnet
 npx hardhat pool stake --name WethPool_S1 --actor Alice_S1 --amount 5.0 --scenario $SCEN --network localnet
+
+SCENARIO=$SCEN ACTOR=Bob_S1 AMOUNT=20 npx hardhat run scripts/wrap-eth.ts --network localnet
+npx hardhat pool stake --name WethPool_S1 --actor Bob_S1 --amount 15.0 --scenario $SCEN --network localnet
 
 npx hardhat pool fund --name WethPool_S1 --actor Alice_S1 --amount 1.0 --duration 86400 --gbufr gbufr_S1 --scenario $SCEN --network localnet
 

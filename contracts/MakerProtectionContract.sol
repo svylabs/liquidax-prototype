@@ -76,12 +76,16 @@ contract MakerProtectionContract is GhostBuffer {
 
 
     function protect() external {
+        emit DebugLog("MPC: protect() called", 0);
         uint256 currentHF = getHealthFactor();
+        emit DebugLog("MPC: currentHF", currentHF);
         
         if (currentHF < triggerHF) {
+            emit DebugLog("MPC: HF < triggerHF, rescue", 0);
             _executeRescue(currentHF);
             triggerBounty(); 
         } else if (currentHF > EFFICIENCY_CEILING) {
+            emit DebugLog("MPC: HF > ceiling, reclaim", 0);
             _reclaimToTarget(currentHF);
             triggerBounty(); 
         }
@@ -431,23 +435,22 @@ contract MakerProtectionContract is GhostBuffer {
     }
 
     function _applyCollateral(uint256 amount) internal {
+        emit DebugLog("MPC: _applyCollateral amount", amount);
         _pullFunds(amount);
         address urn = cdpManager.urns(cdpId);
-        if (useEthJoin) {
-            IWETH(address(asset)).withdraw(amount);
-            // MCD_JOIN_ETH_A should be used for ETH
-            (bool success, bytes memory data) = address(gemJoin).call{value: amount}(abi.encodeWithSignature("join(address)", urn));
-            if (!success) {
-                if (data.length > 0) {
-                    assembly { revert(add(data, 32), mload(data)) }
-                }
-                require(false, "Join failed");
-            }
-        } else {
-            asset.approve(address(gemJoin), amount);
-            gemJoin.join(urn, amount);
-        }
+        emit DebugLogAddr("MPC: urn", urn);
+        
+        // Ensure Vat permissions for Join and CDP Manager
+        vat.hope(address(gemJoin));
+        vat.hope(address(cdpManager));
 
+        // Always use GemJoin interface (wad-based) if possible.
+        // Even ETH-A join at 0x2f0b supports join(address, uint256) for WETH.
+        emit DebugLog("MPC: calling gemJoin.join(urn, amount)", amount);
+        asset.approve(address(gemJoin), amount);
+        gemJoin.join(urn, amount);
+        
+        emit DebugLog("MPC: calling frob", 0);
         cdpManager.frob(cdpId, int256(amount), 0);
         emit Injected(amount);
     }

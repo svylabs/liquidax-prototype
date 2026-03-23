@@ -36,14 +36,14 @@ async function main() {
     run(`SCENARIO=${scenario} npx hardhat run scripts/fund-weth.ts --network ${network}`);
 
     console.log("--- DEPLOYING POOL AND STRATEGY ---");
-    run(`npx hardhat pool deploy --name ${poolName} --asset WETH --actor Alice_S3 --scenario ${scenario} --network ${network}${vFlag}`);
     run(`npx hardhat gbufr deploy-strategy --name SimpleDiscountRecoveryStrategy --scenario ${scenario} --network ${network}${vFlag}`);
+    run(`npx hardhat pool deploy --name ${poolName} --asset WETH --strategy SimpleDiscountRecoveryStrategy --actor Alice_S3 --scenario ${scenario} --network ${network}${vFlag}`);
 
     console.log("--- SETUP LOAN AND GBUFR ---");
     run(`npx hardhat loan open --name ${loanName} --actor Alice_S3 --eth 10 --dai 10000 --scenario ${scenario} --network ${network}${vFlag}`);
 
     // OneShot Injection mechanism
-    run(`npx hardhat gbufr setup --name ${gbufrName} --loan ${loanName} --mechanism CollateralInjection --strategy OneShot --duration 1 --scenario ${scenario} --network ${network}${vFlag}`);
+    run(`npx hardhat gbufr setup --name ${gbufrName} --loan ${loanName} --pool ${poolName} --mechanism CollateralInjection --strategy OneShot --duration 1 --scenario ${scenario} --network ${network}${vFlag}`);
     run(`npx hardhat gbufr link --loan ${loanName} --gbufr ${gbufrName} --scenario ${scenario} --network ${network}${vFlag}`);
 
     console.log("--- FUNDING AND CRASHING ---");

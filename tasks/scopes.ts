@@ -117,6 +117,7 @@ gbufrScope.task("setup", "Deploy a clean GhostBuffer for a loan (No initial fee)
     .addOptionalParam("ratio", "Target Health Factor ratio", "1.2")
     .addOptionalParam("minbuffer", "Minimum buffer amount in Asset", "1000")
     .addOptionalParam("fee", "Initial protocol fee in ETH (overrides governance calc)")
+    .addOptionalParam("pool", "Underwriter Pool name")
     .addParam("scenario", "Path to scenario JSON file")
     .setAction(async (taskArgs) => {
         await deployProtection({

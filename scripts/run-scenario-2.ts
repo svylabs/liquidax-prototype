@@ -35,8 +35,8 @@ async function main() {
     run(`SCENARIO=${scenario} npx hardhat run scripts/setup-maker.ts --network ${network}`);
 
     console.log("--- DEPLOYING POOL AND STRATEGY ---");
-    run(`npx hardhat pool deploy --name ${poolName} --asset DAI --actor Alice_S2 --scenario ${scenario} --network ${network}${vFlag}`);
     run(`npx hardhat gbufr deploy-strategy --name SimpleDiscountRecoveryStrategy --scenario ${scenario} --network ${network}${vFlag}`);
+    run(`npx hardhat pool deploy --name ${poolName} --asset DAI --strategy SimpleDiscountRecoveryStrategy --actor Alice_S2 --scenario ${scenario} --network ${network}${vFlag}`);
 
     console.log("--- SETUP LOAN AND GBUFR ---");
     // Bob opens a loan just to generate DAI liquidity for the system
@@ -44,7 +44,7 @@ async function main() {
     // Alice opens the target loan
     run(`npx hardhat loan open --name ${loanName} --actor Alice_S2 --eth 10 --dai 10000 --scenario ${scenario} --network ${network}${vFlag}`);
 
-    run(`npx hardhat gbufr setup --name ${gbufrName} --loan ${loanName} --mechanism RepayDebt --strategy DynamicBand --duration 1 --scenario ${scenario} --network ${network}${vFlag}`);
+    run(`npx hardhat gbufr setup --name ${gbufrName} --loan ${loanName} --pool ${poolName} --mechanism RepayDebt --strategy DynamicBand --duration 1 --scenario ${scenario} --network ${network}${vFlag}`);
     run(`npx hardhat gbufr link --loan ${loanName} --gbufr ${gbufrName} --scenario ${scenario} --network ${network}${vFlag}`);
 
     console.log("--- FUNDING AND CRASHING ---");

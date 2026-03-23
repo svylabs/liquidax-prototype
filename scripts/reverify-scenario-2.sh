@@ -18,7 +18,8 @@ SCENARIO=$SCENARIO ACTOR=Bob_S2 AMOUNT=100 npx hardhat run scripts/fund-actor.ts
 # Setup Maker (whitelisting and poking)
 SCENARIO=$SCENARIO npx hardhat run scripts/setup-maker.ts --network $NETWORK
 
-# Deploy Pool
+# Deploy Strategy & Pool
+npx hardhat gbufr deploy-strategy --name SimpleDiscountRecoveryStrategy --scenario $SCENARIO --network $NETWORK
 npx hardhat pool deploy --name DaiPool_S2 --asset DAI --strategy SimpleDiscountRecoveryStrategy --actor Alice_S2 --scenario $SCENARIO --network $NETWORK
 
 # Generate random suffix
@@ -32,8 +33,6 @@ npx hardhat loan open --name $BOB_LOAN --actor Bob_S2 --eth 20 --dai 30000 --sce
 
 # Alice opens her protected loan
 npx hardhat loan open --name $LOAN_NAME --actor Alice_S2 --eth 10 --dai 10000 --scenario $SCENARIO --network $NETWORK
-
-npx hardhat gbufr deploy-strategy --name SimpleDiscountRecoveryStrategy --scenario $SCENARIO --network $NETWORK
 npx hardhat gbufr setup --name $GBUFR_NAME --loan $LOAN_NAME --mechanism RepayDebt --strategy DynamicBand --duration 1 --scenario $SCENARIO --network $NETWORK
 npx hardhat gbufr link --loan $LOAN_NAME --gbufr $GBUFR_NAME --scenario $SCENARIO --network $NETWORK
 

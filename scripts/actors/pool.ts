@@ -29,6 +29,7 @@ export async function deployPool(params: PoolArgs & { asset?: string, treasury?:
 
     const { MCD_VAT, MCD_SPOTTER, DAI, WETH } = require("../../test/addresses");
     const assetAddr = assetName === "WETH" ? WETH : DAI;
+    console.log(`DEBUG: actor.address=${actor.address}, assetAddr=${assetAddr}, MCD_VAT=${MCD_VAT}, MCD_SPOTTER=${MCD_SPOTTER}`);
 
     const PoolFactory = await ethers.getContractFactory("InstantUnderwriterPool", wallet);
     const pool = await PoolFactory.deploy(actor.address, assetAddr, MCD_VAT, MCD_SPOTTER);
@@ -41,7 +42,17 @@ export async function deployPool(params: PoolArgs & { asset?: string, treasury?:
     const surgeAPR = 30000n;
 
     const protocolTreasury = treasuryAddr || (scenario.system && scenario.system.treasury) || ethers.ZeroAddress;
-    const recourseStrategy = params.strategy ? scenario.parameters.strategies?.[params.strategy] || params.strategy : ethers.ZeroAddress;
+    
+    let recourseStrategy = ethers.ZeroAddress;
+    if (params.strategy) {
+        // Check parameters first, then system (where it's saved after deployment)
+        const strat = scenario.parameters.strategies?.[params.strategy] || scenario.system?.strategies?.[params.strategy];
+        recourseStrategy = strat?.address || strat || params.strategy;
+    }
+
+    if (params.strategy && !ethers.isAddress(recourseStrategy)) {
+        throw new Error(`Strategy '${params.strategy}' not found in scenario. Ensure it is deployed before the pool.`);
+    }
 
     await pool.setPricingParams(poolAPR, optimalUtilization, surgeAPR, protocolTreasury, recourseStrategy);
 

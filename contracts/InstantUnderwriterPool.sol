@@ -351,11 +351,11 @@ contract InstantUnderwriterPool is ReentrancyGuard, IUnderwriterPool {
             ? (collateralAmount > botColReward ? collateralAmount - botColReward : 0)
             : (amount > botDebtReward ? amount - botDebtReward : 0);
         
-        if (toReclaim > bufferBalances[buffer]) toReclaim = bufferBalances[buffer];
-        if (toReclaim > deployedFunds) toReclaim = deployedFunds;
-
-        deployedFunds -= toReclaim;
-        bufferBalances[buffer] -= toReclaim;
+        uint256 outstanding = bufferBalances[buffer];
+        if (outstanding > deployedFunds) outstanding = deployedFunds;
+        
+        deployedFunds -= outstanding;
+        bufferBalances[buffer] = 0;
 
         if (collateralAmount > 0 && collateralAsset != address(0) && !isCollateralAsset[collateralAsset]) {
             isCollateralAsset[collateralAsset] = true;

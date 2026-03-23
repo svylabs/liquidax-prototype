@@ -23,6 +23,7 @@ interface DeployProtectionArgs {
     duration?: string;
     minBuffer?: string;
     fee?: string;
+    pool?: string;
 }
 
 export async function deployProtection(params: DeployProtectionArgs) {
@@ -38,7 +39,8 @@ export async function deployProtection(params: DeployProtectionArgs) {
         strategy = "DynamicBand",
         duration,
         minBuffer: minBufferIn,
-        fee: manualFee
+        fee: manualFee,
+        pool: poolNameArg
     } = params;
 
     if (!gbufrName || !loanName || !scenarioPath) {
@@ -93,10 +95,15 @@ export async function deployProtection(params: DeployProtectionArgs) {
 
     const balance = await ethers.provider.getBalance(botWallet.address);
     log.info(`Deployer: ${botWallet.address}, Balance: ${ethers.formatEther(balance)} ETH`);
+    log.info(`Underwriter Pool Name Arg: ${poolNameArg}`);
+    const underwriterPoolAddr = poolNameArg ? (scenario.system?.pools?.[poolNameArg] || scenario.parameters?.pools?.[poolNameArg] || poolNameArg) : ethers.ZeroAddress;
+    log.info(`Resolved Underwriter Pool: ${underwriterPoolAddr}`);
+
     log.info(`Args: borrower=${borrower.address}, fillDuration=${fillDuration}, protectionDuration=${protectionDuration}, minBuffer=${ethers.formatEther(minBuffer)}, asset=${assetAddr}, model=${fundingModel}, mech=${mechanismType}, strat=${strategyType}, vat=${MCD_VAT}, spot=${MCD_SPOTTER}, cdpMgr=${CDP_MANAGER}, join=${joinAddr}, cdpId=${cdpId}, trigger=${ethers.formatEther(triggerHF)}, target=${ethers.formatEther(targetHF)}, useEthJoin=${mechanism === "CollateralInjection"}, treasury=${protocolTreasury}`);
 
     const protection = await ProtectionFactory.deploy(
         borrower.address,
+        underwriterPoolAddr,
         fillDuration,
         protectionDuration,
         minBuffer,
@@ -112,7 +119,7 @@ export async function deployProtection(params: DeployProtectionArgs) {
         cdpId,
         triggerHF,
         targetHF,
-        false, // Force useEthJoin to false as we're using WETH and 0x2f0b responds to GemJoin
+        mechanism === "CollateralInjection", // useEthJoin
         protocolTreasury
     );
     await protection.waitForDeployment();
